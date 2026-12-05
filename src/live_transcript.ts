@@ -3,6 +3,8 @@ import { isNativeUi, onNativeUiAction, postNativeUi } from './native_ui';
 
 const STYLE_ID = 'kikoe-transcript-styles';
 const TRANSCRIPT_FADE_DELAY_MS = 5000;
+// A site's hint is a sentence to read, so it stays up longer.
+const SITE_HINT_FADE_DELAY_MS = 8000;
 const TRANSCRIPT_MAX_VISIBLE = 1;
 
 // What logTranscript renders. Structurally compatible with flashcards'
@@ -13,6 +15,8 @@ export interface TranscriptInfo {
   matched?: string;
   reason?: string;
   type?: string;
+  // The site's own hint about this answer (BunPro's near misses), shown as is.
+  hint?: string;
   correction?: {
     heard: string;
     intended: string;
@@ -354,6 +358,7 @@ export function setIdleIndicatorState(state: string): void {
 // Turns a checkAnswer failure reason into a short, actionable hint shown
 // next to the raw heard text (see flashcards.ts's failureReason).
 function reasonHint(transcript: TranscriptInfo): string | null {
+  if (transcript.hint) return transcript.hint;
   if (transcript.reason === 'not-loaded') return 'loading answers…';
   if (transcript.reason === 'wrong-type') {
     return transcript.type === 'reading'
@@ -394,7 +399,7 @@ function requestCorrection(transcript: TranscriptInfo): void {
 let nativeLastRaw: string | null = null;
 
 function logNativeTranscript(settings: Settings, transcript: TranscriptInfo): void {
-  const hasNewInfo = transcript.matched || transcript.reason;
+  const hasNewInfo = transcript.matched || transcript.reason || transcript.hint;
   if (transcript.raw === nativeLastRaw && !hasNewInfo) return;
   nativeLastRaw = transcript.raw;
 
@@ -408,6 +413,7 @@ function logNativeTranscript(settings: Settings, transcript: TranscriptInfo): vo
     text: isError ? transcript.raw.replace(/^!!\s*|\s*!!$/g, '') : transcript.raw,
     detail: transcript.matched ? `→ ${transcript.matched}` : hint,
     error: isError,
+    linger: !!transcript.hint,
     position: settings.transcript_position === 'bottom' ? 'bottom' : 'top',
     correction,
   });
@@ -433,7 +439,7 @@ export function logTranscript(settings: Settings, transcript: TranscriptInfo | s
   // it (see app.js's handleRecognitionResult) — treat it like `matched`
   // below so the hint replaces the bare raw bubble instead of being
   // swallowed by the same-raw dedup.
-  const hasNewInfo = transcript.matched || transcript.reason;
+  const hasNewInfo = transcript.matched || transcript.reason || transcript.hint;
 
   if (previous && transcript.raw === previous.dataset.raw && !hasNewInfo) return;
   if (previous && transcript.raw === previous.dataset.raw && hasNewInfo) {
@@ -498,7 +504,7 @@ export function logTranscript(settings: Settings, transcript: TranscriptInfo | s
   container.style.cssText = getContainerStyle(settings);
   container.appendChild(el);
 
-  setTimeout(() => scheduleRemoval(el), TRANSCRIPT_FADE_DELAY_MS);
+  setTimeout(() => scheduleRemoval(el), transcript.hint ? SITE_HINT_FADE_DELAY_MS : TRANSCRIPT_FADE_DELAY_MS);
 
   const start = current - TRANSCRIPT_MAX_VISIBLE;
   const end = current - 10;

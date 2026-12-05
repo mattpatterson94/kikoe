@@ -3,7 +3,7 @@ import {
   inputAnswer, submitAnswer, markWrong,
   clickNext, clickInfo, clickAnswer,
   reveal, gradeGood, gradeBad,
-  createCardWatcher, canReadPage,
+  createCardWatcher, canReadPage, getNearMisses,
 } from '../src/bunpro';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -735,5 +735,83 @@ describe('isGradeOf', () => {
 
   test('no card yet → not a grade of it', () => {
     expect(isGradeOf(null, { prompt: '806:1', type: 'reading', postAttempt: true })).toBe(false);
+  });
+});
+
+// ── getNearMisses ─────────────────────────────────────────────────────────────
+
+describe('getNearMisses', () => {
+  const POLITE = 'Use the polite form.';
+
+  function quizState(overrides = {}) {
+    return {
+      alternateAnswers: ['おとこ'],
+      question: {
+        dataType: 'study_question',
+        sentence: { alternate_answers: { おのこ: POLITE } },
+      },
+      ...overrides,
+    };
+  }
+
+  // The shape React gives the page: the metadata node points at a fiber whose
+  // ancestors include the context provider holding the quiz state.
+  function provider(currQ, child) {
+    return { memoizedProps: { value: { currQ } }, child };
+  }
+
+  function attachReact(meta, currQ) {
+    const top = { stateNode: {} };
+    const host = {};
+    const context = provider(currQ, host);
+    top.child = context;
+    context.return = top;
+    host.return = context;
+    top.stateNode.current = top;
+    meta.__reactFiber$abc = host;
+    return { top, host };
+  }
+
+  afterEach(() => { document.documentElement.removeAttribute('lang'); });
+
+  test('maps each near-miss input to its hint', () => {
+    attachReact(addMetadata(), quizState());
+    expect([...getNearMisses()]).toEqual([['おのこ', POLITE]]);
+  });
+
+  test('picks the hint for the interface language, else English', () => {
+    const entry = { en: 'English hint', fr: 'Indice' };
+    attachReact(addMetadata(), quizState({
+      question: { dataType: 'study_question', sentence: { alternate_answers: { おのこ: entry } } },
+    }));
+    expect(getNearMisses().get('おのこ')).toBe('English hint');
+    document.documentElement.lang = 'fr';
+    expect(getNearMisses().get('おのこ')).toBe('Indice');
+  });
+
+  test('reads the current tree, not the stale one the node points into', () => {
+    const { top } = attachReact(addMetadata(), quizState({
+      question: { dataType: 'study_question', sentence: { alternate_answers: { ふるい: 'old' } } },
+    }));
+    const current = {};
+    current.child = provider(quizState());
+    top.stateNode.current = current;
+    expect([...getNearMisses().keys()]).toEqual(['おのこ']);
+  });
+
+  test.each([
+    ['state for another card', quizState({ alternateAnswers: ['おんな'] }), {}],
+    ['a card that is not an example sentence', quizState({ question: { dataType: 'reviewable' } }), {}],
+    ['a sentence with no map', quizState({ question: { dataType: 'study_question', sentence: {} } }), {}],
+    ['a graded card', quizState(), { 'data-meta-is-post-attempt': 'true' }],
+  ])('is empty for %s', (_name, currQ, attrs) => {
+    attachReact(addMetadata(attrs), currQ);
+    expect(getNearMisses().size).toBe(0);
+  });
+
+  test('is empty without React state or without a card', () => {
+    expect(getNearMisses().size).toBe(0);
+    addMetadata();
+    expect(getNearMisses().size).toBe(0);
   });
 });

@@ -300,8 +300,10 @@ final class PageSession: NSObject, ObservableObject {
             transcriptTimer?.cancel()
             // The result chip fades quickly since the listening pill below it
             // already shows Kikoe is ready again; a correction offer stays a
-            // little longer so there's time to tap it.
-            let seconds: UInt64 = correction == nil ? 3 : 8
+            // little longer so there's time to tap it, as does a hint from the
+            // site so there's time to read it.
+            let linger = body["linger"] as? Bool ?? false
+            let seconds: UInt64 = correction == nil && !linger ? 3 : 8
             transcriptTimer = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
                 guard !Task.isCancelled else { return }

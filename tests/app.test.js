@@ -1003,6 +1003,63 @@ describe('startListener BunPro Reveal & Grade cards', () => {
     return alternatives;
   }
 
+  describe('near misses', () => {
+    const HINT = 'Use the polite form.';
+
+    // A cloze card with BunPro's React state behind the metadata element.
+    function addNearMissCard() {
+      const meta = addMetadata({
+        'data-meta-input-mode': 'manual',
+        'data-meta-question-mode': 'cloze',
+        'data-meta-answers-array': JSON.stringify(['たべます']),
+      });
+      const currQ = {
+        alternateAnswers: ['たべます'],
+        question: { dataType: 'study_question', sentence: { alternate_answers: { たべる: HINT } } },
+      };
+      meta.__reactFiber$abc = { memoizedProps: { value: { currQ } } };
+      const input = document.createElement('input');
+      input.id = 'js-manual-input';
+      document.body.appendChild(input);
+      const submit = document.createElement('button');
+      submit.className = 'InputManual__button';
+      document.body.appendChild(submit);
+      const sent = [];
+      submit.addEventListener('click', () => sent.push(input.value));
+      return sent;
+    }
+
+    async function start(settings) {
+      stampConfig({ hasApiToken: true, settings });
+      await importApp();
+      return MockSpeechRecognition.instances[0];
+    }
+
+    const say = (native, text) => native.onresult({ resultIndex: 0, results: [finalResult(text)] });
+    const bubble = () => document.getElementById('kikoe-transcript-container').textContent;
+
+    test('sends the near miss, shows its hint and leaves the card open', async () => {
+      const sent = addNearMissCard();
+      const native = await start({ transcript: true, ippatsu_reading: true });
+
+      say(native, 'たべる');
+      expect(sent).toEqual(['たべる']);
+      expect(bubble()).toContain(HINT);
+
+      say(native, 'たべます');
+      expect(sent).toEqual(['たべる', 'たべます']);
+    });
+
+    test('does not send a miss that BunPro would grade', async () => {
+      const sent = addNearMissCard();
+      const native = await start({ transcript: true });
+
+      say(native, 'のみます');
+      expect(sent).toEqual([]);
+      expect(bubble()).not.toContain(HINT);
+    });
+  });
+
   test('a reveal card shows the Listening indicator, not unsupported', async () => {
     addMetadata();
     addButton('Show Answer');

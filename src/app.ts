@@ -133,6 +133,7 @@ interface SiteAdapter {
   createCardWatcher(onChange: () => void): MutationObserver;
   isGradeOf(card: SiteContext | null | undefined, current: SiteContext | null | undefined): boolean;
   getQueuedSubjectIds?(cap?: number): number[];
+  getNearMisses?(): Map<string, string>;
   reveal?(): boolean;
   gradeGood?(): boolean;
   gradeBad?(): boolean;
@@ -525,6 +526,25 @@ async function startListener(dictionary: Dictionary): Promise<void> {
     return true;
   }
 
+  // A spoken near miss: not accepted, but one BunPro replies to with a hint
+  // instead of a grade. Only an exact entry of BunPro's own list is ever sent,
+  // so this can't grade the card. The card stays open for another try, so
+  // `submitted` stays off and no ippatsu shot is spent.
+  function submitNearMiss(ctx: SiteContext, raws: string[], interims: readonly string[]): boolean {
+    const nearMisses = site.getNearMisses?.();
+    if (!nearMisses?.size) return false;
+    const inputs = [...nearMisses.keys()];
+    const nearCtx = ctx.type === 'reading' ? { ...ctx, readings: inputs } : { ...ctx, meanings: inputs };
+    const match = checkAlternatives(nearCtx, raws, { fuzzyMeaning: false, interims });
+    if (!match?.success) return false;
+    const hint = nearMisses.get(match.answer);
+    if (!hint || !site.submitAnswer(match.answer)) return false;
+    recognition.endUtterance?.();
+    logTranscript(getSettings(), { raw: match.answer, hint });
+    debugLog('submitted a near miss for its hint', { raws, answer: match.answer, hint });
+    return true;
+  }
+
   // Recognition may arrive as romaji, an English-looking guess or a near miss
   // even when it resolves to an accepted answer. Keep that raw value for the
   // matcher and correction flow, but successful feedback shows only the
@@ -848,6 +868,8 @@ async function startListener(dictionary: Dictionary): Promise<void> {
       lowCommand();
       return;
     }
+
+    if (!result.success && submitNearMiss(ctx, raws, interims)) return;
 
     logCheckResult(ctx, result);
 
