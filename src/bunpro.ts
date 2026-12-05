@@ -391,6 +391,76 @@ export function canReadPage(): boolean {
   return !!document.querySelector(Selectors.Input);
 }
 
+// Near misses: answers BunPro answers with a hint instead of a grade ("use the
+// polite form"). Each sentence carries its own map of typed input to hint, and
+// submitting one of those inputs leaves the card open. The map is not part of
+// the documented metadata element, so it is read from the React state behind
+// it; any change to that internal shape just yields no near misses.
+interface Fiber {
+  return?: Fiber | null;
+  child?: Fiber | null;
+  sibling?: Fiber | null;
+  stateNode?: { current?: Fiber } | null;
+  memoizedProps?: { value?: { currQ?: CurrentQuestion } | null } | null;
+}
+
+interface CurrentQuestion {
+  alternateAnswers?: unknown;
+  question?: {
+    dataType?: string;
+    sentence?: { alternate_answers?: Record<string, unknown> | null } | null;
+  } | null;
+}
+
+// The quiz state of the card on screen. React keeps two copies of its tree and
+// a DOM node may point into the stale one, so this searches down from the
+// root's current tree, and only accepts state whose accepted answers are the
+// ones the metadata element is showing.
+function findCurrentQuestion(meta: HTMLElement): CurrentQuestion | null {
+  const key = Object.keys(meta).find((name) => name.startsWith('__reactFiber$'));
+  if (!key) return null;
+  let top = (meta as unknown as Record<string, Fiber | undefined>)[key];
+  while (top?.return) top = top.return;
+
+  const pending: Fiber[] = [];
+  const root = top?.stateNode?.current ?? top;
+  if (root) pending.push(root);
+  while (pending.length) {
+    const fiber = pending.pop() as Fiber;
+    const currQ = fiber.memoizedProps?.value?.currQ;
+    if (currQ?.question && JSON.stringify(currQ.alternateAnswers) === meta.dataset.metaAnswersArray) {
+      return currQ;
+    }
+    if (fiber.sibling) pending.push(fiber.sibling);
+    if (fiber.child) pending.push(fiber.child);
+  }
+  return null;
+}
+
+// A hint is plain text, or one text per interface language.
+function hintText(entry: unknown): string | null {
+  if (typeof entry === 'string') return entry || null;
+  if (!entry || typeof entry !== 'object') return null;
+  const byLocale = entry as Record<string, unknown>;
+  const text = byLocale[document.documentElement.lang] || byLocale.en;
+  return typeof text === 'string' && text ? text : null;
+}
+
+// Input BunPro would hint on, mapped to that hint, for the card on screen.
+export function getNearMisses(): Map<string, string> {
+  const nearMisses = new Map<string, string>();
+  const meta = getMetadata();
+  if (!meta || meta.dataset.metaIsPostAttempt === 'true') return nearMisses;
+  const question = findCurrentQuestion(meta)?.question;
+  // BunPro only consults the map for its own example sentences.
+  if (question?.dataType !== 'study_question') return nearMisses;
+  for (const [input, entry] of Object.entries(question.sentence?.alternate_answers ?? {})) {
+    const hint = hintText(entry);
+    if (input && hint) nearMisses.set(input, hint);
+  }
+  return nearMisses;
+}
+
 // Fires onChange (debounced) when the current card's identity or question
 // mode settles on a new value — not on every attribute mutation.
 export function createCardWatcher(onChange: () => void): MutationObserver {

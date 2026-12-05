@@ -319,3 +319,23 @@ describe('setIdleIndicatorState cannot-read-page', () => {
     expect(document.getElementById('kikoe-idle').classList.contains('kikoe-chip-error')).toBe(true);
   });
 });
+
+describe('site hints', () => {
+  test('replaces the bare bubble with the hint and keeps it up longer', () => {
+    vi.useFakeTimers();
+    try {
+      logTranscript(settings(), { raw: 'たべる' });
+      logTranscript(settings(), { raw: 'たべる', hint: 'Use the <b>polite</b> form.' });
+      const container = document.getElementById('kikoe-transcript-container');
+      expect(container.children).toHaveLength(1);
+      expect(container.textContent).toBe('たべるUse the <b>polite</b> form.');
+
+      vi.advanceTimersByTime(7000);
+      expect(container.children).toHaveLength(1);
+      vi.advanceTimersByTime(2000);
+      expect(container.children).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

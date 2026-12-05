@@ -81,6 +81,14 @@ describe('live_transcript on the native host', () => {
     expect(posted).toContainEqual(expect.objectContaining({ type: 'indicator', state: 'listening' }));
   });
 
+  test('a site hint is sent as the detail of a bubble that lingers', async () => {
+    const lt = await import('../src/live_transcript');
+    lt.logTranscript(settings(), { raw: 'たべる' });
+    lt.logTranscript(settings(), { raw: 'たべる', hint: 'Use the polite form.' });
+
+    expect(posted.at(-1)).toMatchObject({ text: 'たべる', detail: 'Use the polite form.', linger: true });
+  });
+
   test('an indicator tap toggles the mic, or opens the token page with no token', async () => {
     const lt = await import('../src/live_transcript');
     const onToggle = vi.fn();
@@ -108,12 +116,12 @@ describe('live_transcript on the native host', () => {
     lt.logTranscript(s, '!! mic error !!');
 
     expect(posted).toEqual([
-      { type: 'transcript', text: 'さむい', detail: '→ さむい', error: false, position: 'bottom', correction: null },
+      { type: 'transcript', text: 'さむい', detail: '→ さむい', error: false, linger: false, position: 'bottom', correction: null },
       {
-        type: 'transcript', text: 'some way', detail: 'no match', error: false, position: 'bottom',
+        type: 'transcript', text: 'some way', detail: 'no match', error: false, linger: false, position: 'bottom',
         correction: { heard: 'some way', intended: 'さむい' },
       },
-      { type: 'transcript', text: 'mic error', detail: null, error: true, position: 'bottom', correction: null },
+      { type: 'transcript', text: 'mic error', detail: null, error: true, linger: false, position: 'bottom', correction: null },
     ]);
   });
 

@@ -19,6 +19,8 @@ export type NativeUiMessage =
       // The "→ answer" or hint the DOM chip shows in lighter text after the words.
       detail: string | null;
       error: boolean;
+      // Keep the bubble up longer: there is a sentence to read.
+      linger: boolean;
       position: 'top' | 'bottom';
       // Present when tapping the bubble should offer to save a correction.
       correction: { heard: string; intended: string } | null;
