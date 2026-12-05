@@ -360,7 +360,7 @@ function reasonHint(transcript: TranscriptInfo): string | null {
       ? 'say the reading, not the meaning'
       : 'say the meaning, not the reading';
   }
-  if (transcript.reason === 'ambiguous-kanji') return 'heard the kanji, say the reading again';
+  if (transcript.reason === 'ambiguous-kanji') return 'heard only the kanji: say it again, or a word + の + it (屋上の上)';
   if (transcript.reason === 'no-match') return 'no match';
   // Reveal & Grade cards (see app.js's reveal-mode routing).
   if (transcript.reason === 'say-reveal') return 'say "reveal" to show the answer';

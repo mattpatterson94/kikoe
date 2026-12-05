@@ -67,7 +67,7 @@ struct SettingsView: View {
                 Section {
                     if app.enabledSites.contains(where: { speech.usesTranscriberForJapanese($0) }) {
                         Toggle(isOn: $speech.dictationAssist) {
-                            labelled("Dictation assist", "Adds the dictation model's guesses on Japanese cards. Helps strict kanji readings; uses more battery")
+                            labelled("Dictation assist", "Adds the dictation model's guesses on Japanese cards. Helps strict mode; uses more battery")
                         }
                     }
                     Toggle(isOn: $speech.sendHints) {
@@ -220,7 +220,7 @@ private struct AppSettingsView: View {
                         labelled("Show item info on wrong answer", "Open the item info panel after a wrong answer")
                     }
                     Toggle(isOn: settings.bool("strict_kanji_readings", site: site)) {
-                        labelled("Strict kanji readings", "On single-kanji prompts, only accept kana the recognizer actually heard")
+                        labelled("Strict mode", "Only accept exactly the answer: no extra syllables, and single-kanji readings need the kana (or a word like 屋上の上)")
                     }
                 } header: { Text("Review flow") }
 

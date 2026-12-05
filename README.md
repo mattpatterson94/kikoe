@@ -165,7 +165,7 @@ The extension applies several candidate transformations to improve recognition a
 
 Open the extension options page (via the toolbar icon or extensions menu) to configure. Like the iOS and macOS app's Settings screen, it's split into pages: **General** (apps, listening, custom corrections), one page per app that's on, and **Advanced**. Changes save as you make them; reload an open review page for them to apply.
 
-Turbo, show item info, strict kanji readings, Ippatsu and the live transcript are set **separately for WaniKani and BunPro**. Each app's value is stored as `<app>:<key>` (e.g. `bunpro:transcript_position`), falling back to the plain key, so settings saved before this keep applying to both apps until you change them.
+Turbo, show item info, strict mode, Ippatsu and the live transcript are set **separately for WaniKani and BunPro**. Each app's value is stored as `<app>:<key>` (e.g. `bunpro:transcript_position`), falling back to the plain key, so settings saved before this keep applying to both apps until you change them.
 
 ### Apps
 
@@ -227,26 +227,42 @@ When the live transcript shows a `no match` bubble during a review, click the
 bubble to confirm and save a correction from what Kikoe heard to the current
 accepted answer.
 
-### Kanji Readings
+### Strict Mode
 
-Japanese speech recognition usually writes a spoken reading back as the kanji
-itself — say うえ or じょう and the recogniser returns 上. Kikoe would then look
-that kanji up and expand it into every reading it has, one of which is whichever
-reading WaniKani is asking for. When the prompt is a single kanji, that means
-the card would be marked correct no matter which reading you actually said
-(on'yomi for a kun'yomi card, or the other way round), because the kana that
-would distinguish them never reached the extension.
+Strict mode (on by default) makes Kikoe only accept exactly the answer. It
+covers two ways a wrong answer could otherwise be graded right.
 
-Strict kanji readings closes that gap by only accepting kana the recogniser
-genuinely produced. When all that comes back is the kanji, Kikoe asks you to say
-it again instead of guessing. The trade-off is the occasional retry when you
-were right the first time. It applies to kanji cards and to one-kanji vocabulary
+**Saying more than the answer.** To keep things quick, Kikoe submits a match
+before the recogniser finishes the utterance. Without strict mode, anything
+said after the match is ignored, so starting おとなしい on an おとな card grades
+it correct. With strict mode, an utterance that keeps going past the answer
+calls the early match off and the whole utterance is graded, and a
+lower-ranked recogniser guess can't stand in for a longer top guess. Saying the
+answer twice (かか for か, handy when a lone syllable isn't picked up) still
+counts as the answer. In the iOS and macOS app, a match waits a brief moment
+before submitting so this check has a chance to run.
+
+**Kanji readings.** Japanese speech recognition usually writes a spoken reading
+back as the kanji itself: say うえ or じょう and the recogniser returns 上. Kikoe
+would then look that kanji up and expand it into every reading it has, one of
+which is whichever reading WaniKani is asking for, so on a single-kanji prompt
+any reading would pass. Strict mode only accepts a reading it has evidence for:
+
+- kana the recogniser produced, including kana it showed live before settling
+  on the kanji;
+- a different kanji that can only be read the accepted way (城 on a 上 card
+  means じょう);
+- a word that uses the reading, then の, then the reading: 屋上の上 or
+  じょうずのじょう. A word with several readings (上手) proves nothing.
+
+When all that comes back is the bare kanji, Kikoe asks you to say it again
+instead of guessing. This applies to kanji cards and one-kanji vocabulary
 (上, 人, 日). Longer vocabulary is unaffected: the recogniser choosing 大人 is
 itself evidence you said おとな.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| Strict kanji readings | On | When the prompt is a single kanji, only accept kana the recogniser actually heard, instead of reconstructing a reading from the prompt character |
+| Strict mode | On | Only accept exactly the answer: no extra syllables after it, and single-kanji readings need evidence of which reading was said |
 
 ### Advanced
 
