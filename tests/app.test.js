@@ -1582,6 +1582,29 @@ describe('startListener transcript failure reason hints', () => {
     expect(container.textContent).not.toContain('samui');
   });
 
+  test('speech after a correct answer does not replace it in the bubble', async () => {
+    const native = await loadReadingSubjects();
+    native.onresult({ resultIndex: 0, results: [finalResult('さむい')] });
+    native.onresult({ resultIndex: 0, results: [interimResult('あつい')] });
+    native.onresult({ resultIndex: 0, results: [finalResult('あつい')] });
+
+    const container = document.getElementById('kikoe-transcript-container');
+    expect(container.textContent).toContain('さむい');
+    expect(container.textContent).not.toContain('あつい');
+  });
+
+  test('confirming a correction shows the intended answer in the bubble', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const native = await loadReadingSubjects();
+    native.onresult({ resultIndex: 0, results: [finalResult('gibberish')] });
+
+    const container = document.getElementById('kikoe-transcript-container');
+    container.querySelector('.kikoe-chip-clickable').click();
+
+    expect(container.textContent).toContain('さむい');
+    expect(container.textContent).not.toContain('gibberish');
+  });
+
   test('a Japanese interim on a reading card shows while the user is still speaking', async () => {
     const native = await loadReadingSubjects();
     native.onresult({ resultIndex: 0, results: [interimResult('さ')] });
