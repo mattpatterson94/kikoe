@@ -5,11 +5,22 @@ All notable changes to Kikoe are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.23.0] - 2026-12-05
 
 ### Added
 
 - BunPro: saying a near miss (an answer BunPro replies to with a hint rather than a grade) now sends it, so BunPro shows its hint, and the transcript bubble repeats it. The card stays open for another try and no ippatsu shot is used.
+
+### Changed
+
+- "Strict kanji readings" is now "Strict mode" (your setting carries over). Besides single-kanji readings, it rejects speech that says more than the answer, and it waits a moment before submitting early in the iOS and Mac apps so it can tell.
+- Strict mode finds more evidence for a single-kanji reading: kana heard in the live transcript, or a carrier word (屋上の上). Evidence of a wrong reading is now a miss rather than a retry.
+
+### Fixed
+
+- The transcript bubble keeps the accepted answer instead of being replaced by later speech or the recognizer's raw guess.
+- iOS app: voice commands such as "incorrect" and "pause" now work on English cards on devices that can't hold the Japanese and English recognizers at once. There, switching card language rebuilds the recognizer.
+- iOS app: the SFSpeechRecognizer engine now sends the last live result as final when none arrives, so commands aren't lost.
 
 ## [0.22.1] - 2026-11-27
 
@@ -516,7 +527,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Vitest test suite: 118 tests covering candidates, flashcards, settings,
   the content script, WaniKani helpers, and the speed enhancer.
 
-[Unreleased]: https://github.com/mattpatterson94/kikoe/compare/v0.22.1...HEAD
+[Unreleased]: https://github.com/mattpatterson94/kikoe/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/mattpatterson94/kikoe/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/mattpatterson94/kikoe/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/mattpatterson94/kikoe/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/mattpatterson94/kikoe/compare/v0.20.0...v0.21.0
