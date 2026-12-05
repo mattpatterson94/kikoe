@@ -391,9 +391,6 @@ async function startListener(dictionary: Dictionary): Promise<void> {
     /** When this text first matched, for the settle floor. */
     matchedAt: number;
   } | null = null;
-  // Set once Kikoe has submitted an accepted answer for the current card, so
-  // later speech doesn't replace that answer in the transcript bubble.
-  let answeredCorrectly = false;
   // Interim transcripts seen since the last final, oldest first. Strict mode
   // reads kana out of them when the final comes back as a bare kanji.
   let heardInterims: string[] = [];

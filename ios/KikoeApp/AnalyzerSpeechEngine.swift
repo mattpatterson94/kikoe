@@ -74,6 +74,8 @@ final class AnalyzerSpeechEngine: SpeechEngine {
     /// been delivered or discarded; anything ending before it is stale.
     private var consumedThrough: Double = 0
     private static let utteranceGap: Duration = .milliseconds(600)
+    /// SFSpeechErrorDomain's "Maximum number of recognizers reached".
+    private static let tooManyRecognizers = 16
     /// Speech that started but never finalized shouldn't hold the utterance forever.
     private static let volatileTimeout: Duration = .seconds(2)
     /// How long a live result with no final at all may sit unchanged before
@@ -205,7 +207,7 @@ final class AnalyzerSpeechEngine: SpeechEngine {
         }
         let task = Task { () -> Pipeline? in
             do {
-                return try await build(locale: locale)
+                return try await buildMakingRoom(locale: locale)
             } catch {
                 NSLog("[kikoe] analyzer start failed for \(locale): \(error)")
                 return nil
@@ -222,6 +224,25 @@ final class AnalyzerSpeechEngine: SpeechEngine {
         if let p { pipelines[locale] = p }
         syncRoute()
         return p
+    }
+
+    /// iOS caps how many recognizers an app can hold at once. On some devices
+    /// (an M1 iPad Air) Japanese with dictation assist fills it, so English
+    /// can't be built alongside. When the language the page is waiting on
+    /// doesn't fit, close the other one and try again; a background prewarm
+    /// that doesn't fit just fails.
+    private func buildMakingRoom(locale id: String) async throws -> Pipeline {
+        do {
+            return try await build(locale: id)
+        } catch let error as NSError where error.domain == SFSpeechErrorDomain
+            && error.code == Self.tooManyRecognizers && locale == id && !pipelines.isEmpty {
+            NSLog("[kikoe] no room for a \(id) recognizer; closing the others")
+            let others = pipelines.filter { $0.key != id }
+            for key in others.keys { pipelines[key] = nil }
+            syncRoute()
+            for p in others.values { await p.close()?.value }
+            return try await build(locale: id)
+        }
     }
 
     private func build(locale id: String) async throws -> Pipeline {
@@ -578,13 +599,15 @@ final class Pipeline {
         self.feed = feed
     }
 
-    func close() {
-        guard alive else { return }
+    /// Returns the teardown, for a caller that needs the recognizer freed.
+    @discardableResult
+    func close() -> Task<Void, Never>? {
+        guard alive else { return nil }
         alive = false
         feed.finish()
         for t in tasks { t.cancel() }
         let analyzer = self.analyzer
-        Task { await analyzer.cancelAndFinishNow() }
+        return Task { await analyzer.cancelAndFinishNow() }
     }
 }
 

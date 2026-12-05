@@ -29,6 +29,11 @@ final class LegacySpeechEngine: SpeechEngine {
     private var running = false
     private var settleTimer: Timer?
     private let settleInterval: TimeInterval = 0.8
+    /// How long an ended request gets to deliver its final.
+    private let finalTimeout: TimeInterval = 1.0
+    /// The latest partial of each request still owed a final. Ending a request
+    /// often brings no final at all, and commands only run from finals.
+    private var unfinished: [Int: [String]] = [:]
     /// Set when the on-device model claims support but fails to load
     /// (kLSRErrorDomain 300 — seen in the Simulator once SpeechAnalyzer had
     /// reserved the ja-JP locale); later requests fall back to the server.
@@ -58,6 +63,7 @@ final class LegacySpeechEngine: SpeechEngine {
         }
         // Cancel rather than finish: audio buffered so far belongs to the card
         // being left behind (same reasoning as abort() in recognition.ts).
+        unfinished = [:]
         task?.cancel()
         beginRequest()
     }
@@ -68,6 +74,7 @@ final class LegacySpeechEngine: SpeechEngine {
         // contextualStrings are fixed per request, so a mid-card change means
         // a fresh request. The tap keeps running, so no audio route churn.
         guard running else { return }
+        unfinished = [:]
         task?.cancel()
         beginRequest()
     }
@@ -75,6 +82,7 @@ final class LegacySpeechEngine: SpeechEngine {
     func reset() {
         guard running else { return }
         settleTimer?.invalidate()
+        unfinished = [:]
         task?.cancel()
         firstLiveGeneration = generation + 1
         beginRequest()
@@ -83,6 +91,7 @@ final class LegacySpeechEngine: SpeechEngine {
     func stop() {
         running = false
         settleTimer?.invalidate()
+        unfinished = [:]
         task?.cancel()
         task = nil
         request = nil
@@ -116,6 +125,11 @@ final class LegacySpeechEngine: SpeechEngine {
                 if let result {
                     let transcripts = dedupe(result.transcriptions.map(\.formattedString))
                     if !transcripts.isEmpty {
+                        if result.isFinal {
+                            self.unfinished[gen] = nil
+                        } else {
+                            self.unfinished[gen] = transcripts
+                        }
                         self.onEvent?(.result(transcripts: transcripts, isFinal: result.isFinal,
                                               resultId: "legacy:\(gen)"))
                     }
@@ -142,6 +156,19 @@ final class LegacySpeechEngine: SpeechEngine {
                 // during finalisation isn't lost.
                 self.request?.endAudio()
                 self.beginRequest()
+                self.promoteIfNoFinal(gen)
+            }
+        }
+    }
+
+    /// Send the last partial as final if the ended request never does, and
+    /// drop anything it says afterwards.
+    private func promoteIfNoFinal(_ gen: Int) {
+        Timer.scheduledTimer(withTimeInterval: finalTimeout, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.running, let transcripts = self.unfinished.removeValue(forKey: gen) else { return }
+                self.firstLiveGeneration = max(self.firstLiveGeneration, gen + 1)
+                self.onEvent?(.result(transcripts: transcripts, isFinal: true, resultId: "legacy:\(gen)"))
             }
         }
     }
