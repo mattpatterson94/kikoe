@@ -880,6 +880,22 @@ describe('strict kanji readings', () => {
       expect(r.answer).toBe('たな');
     });
 
+    // 今日 is also きょう, which no reading of 日 explains: saying きょうのひ
+    // would come back as 今日の日 too, so it proves nothing about にち.
+    test('on: a word with an irregular reading stays ambiguous', () => {
+      const sun = { type: 'reading', prompt: '日', category: 'kanji', readings: ['にち'] };
+      const sunDict: Dictionary = {
+        '日': [{ type: 'character', readings: [{ value: 'ニチ' }, { value: 'ジツ' }, { value: 'ひ' }, { value: 'か' }] }],
+        '今日': [{ type: 'word', kana: ['きょう', 'こんにち'] }],
+        '毎日': [{ type: 'word', kana: ['まいにち'] }],
+      };
+      const sunTransformers = makeTransformers(sunDict);
+      const r = checkAnswer(sun, sunTransformers, '今日の日', { strict: true });
+      expectFailure(r);
+      expect(r.transcript.reason).toBe('ambiguous-kanji');
+      expectSuccess(checkAnswer(sun, sunTransformers, '毎日の日', { strict: true }));
+    });
+
     test('on: a word without the prompt kanji proves nothing', () => {
       const r = checkAnswer(onyomiCard, carriers, '屋上の屋', { strict: true });
       expectFailure(r);

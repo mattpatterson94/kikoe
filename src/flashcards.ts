@@ -397,13 +397,22 @@ function carrierEvidence(
   const wordReadings = generateCandidates(transformers, word)
     .filter(c => c.type === 'dictionary' && isKana(c.data))
     .map(c => toHiragana(c.data));
-  const fitsWord = (forms: string[]) => wordReadings.some(w => forms.some(f =>
-    atStart ? w.startsWith(f) : atEnd ? w.endsWith(f) : w.slice(1, -1).includes(f)));
+  if (!wordReadings.length) return null;
+  const fitsReading = (w: string, forms: string[]) => forms.some(f =>
+    atStart ? w.startsWith(f) : atEnd ? w.endsWith(f) : w.slice(1, -1).includes(f));
   const readings = [...new Set(promptReadings)].filter(Boolean);
-  // A reading spelled as-is beats one that needs a sound change to fit:
-  // 屋上 (おくじょう) is じょう, not しょう voiced to じょう.
-  const exact = new Set(readings.filter(r => fitsWord([r])));
-  const fits = exact.size ? exact : new Set(readings.filter(r => fitsWord(readingInCompound(r, atStart, atEnd))));
+  // Every way the word can be read has to be explained by some reading of
+  // the prompt, or the user may have said one that isn't: 今日 is きょう as
+  // well as こんにち, and きょう says nothing about 日.
+  const fits = new Set<string>();
+  for (const w of wordReadings) {
+    // A reading spelled as-is beats one that needs a sound change to fit:
+    // 屋上 (おくじょう) is じょう, not しょう voiced to じょう.
+    const exact = readings.filter(r => fitsReading(w, [r]));
+    const fitting = exact.length ? exact : readings.filter(r => fitsReading(w, readingInCompound(r, atStart, atEnd)));
+    if (!fitting.length) return null;
+    for (const r of fitting) fits.add(r);
+  }
   if (!fits.size) return null;
   const accepted = [...fits].filter(r => matchingReading(r, acceptedReadings, particleSounds));
   if (accepted.length === fits.size) return evidenceFor(accepted[0], acceptedReadings, particleSounds);
