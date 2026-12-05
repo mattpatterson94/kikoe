@@ -1,4 +1,4 @@
-import { checkAnswer, normalize, trimTrailingPunctuation } from '../src/flashcards';
+import { checkAnswer, extendsAnswer, normalize, trimTrailingPunctuation } from '../src/flashcards';
 import type { CheckResult } from '../src/flashcards';
 import type { Dictionary } from '../src/dict';
 import { ToHiragana } from '../src/candidates/to_hiragana';
@@ -631,7 +631,7 @@ describe('failure reasons', () => {
   });
 });
 
-// ── Strict kanji readings ─────────────────────────────────────────────────────
+// ── Strict mode: kanji readings ─────────────────────────────────────────────────────
 
 describe('strict kanji readings', () => {
   // KANJIDIC2-shaped entry for 上: onyomi in katakana, kunyomi in hiragana,
@@ -669,31 +669,31 @@ describe('strict kanji readings', () => {
   });
 
   test('on: a bare kanji no longer answers the onyomi card', () => {
-    const r = checkAnswer(onyomiCard, transformers, HEARD_AS_KANJI, { strictKanjiReadings: true });
+    const r = checkAnswer(onyomiCard, transformers, HEARD_AS_KANJI, { strict: true });
     expectFailure(r);
     expect(r.transcript.reason).toBe('ambiguous-kanji');
     expect(r.transcript.type).toBe('reading');
   });
 
   test('on: a bare kanji no longer answers the kunyomi card', () => {
-    const r = checkAnswer(kunyomiCard, transformers, HEARD_AS_KANJI, { strictKanjiReadings: true });
+    const r = checkAnswer(kunyomiCard, transformers, HEARD_AS_KANJI, { strict: true });
     expectFailure(r);
     expect(r.transcript.reason).toBe('ambiguous-kanji');
   });
 
   test('on: kana the recogniser actually heard still answers the card', () => {
-    const r = checkAnswer(kunyomiCard, transformers, 'うえ', { strictKanjiReadings: true });
+    const r = checkAnswer(kunyomiCard, transformers, 'うえ', { strict: true });
     expectSuccess(r);
     expect(r.answer).toBe('うえ');
   });
 
   test('on: katakana and romaji are still accepted, since both preserve the reading', () => {
-    expectSuccess(checkAnswer(onyomiCard, transformers, 'ジョウ', { strictKanjiReadings: true }));
-    expectSuccess(checkAnswer(onyomiCard, transformers, 'jou', { strictKanjiReadings: true }));
+    expectSuccess(checkAnswer(onyomiCard, transformers, 'ジョウ', { strict: true }));
+    expectSuccess(checkAnswer(onyomiCard, transformers, 'jou', { strict: true }));
   });
 
   test('on: a wrong kana reading is a plain no-match, not ambiguous', () => {
-    const r = checkAnswer(onyomiCard, transformers, 'うえ', { strictKanjiReadings: true });
+    const r = checkAnswer(onyomiCard, transformers, 'うえ', { strict: true });
     expectFailure(r);
     expect(r.transcript.reason).toBe('no-match');
   });
@@ -702,14 +702,14 @@ describe('strict kanji readings', () => {
   // is うえ, but the recogniser writes じょう back as 上 too.
   test('on: a bare kanji no longer answers a one-kanji vocabulary card', () => {
     const vocab = { type: 'reading', prompt: '上', category: 'vocabulary', readings: ['うえ'] };
-    const r = checkAnswer(vocab, transformers, HEARD_AS_KANJI, { strictKanjiReadings: true });
+    const r = checkAnswer(vocab, transformers, HEARD_AS_KANJI, { strict: true });
     expectFailure(r);
     expect(r.transcript.reason).toBe('ambiguous-kanji');
   });
 
   test('on: kana still answers a one-kanji vocabulary card', () => {
     const vocab = { type: 'reading', prompt: '上', category: 'vocabulary', readings: ['うえ'] };
-    const r = checkAnswer(vocab, transformers, 'うえ', { strictKanjiReadings: true });
+    const r = checkAnswer(vocab, transformers, 'うえ', { strict: true });
     expectSuccess(r);
     expect(r.answer).toBe('うえ');
   });
@@ -719,7 +719,7 @@ describe('strict kanji readings', () => {
   test('on: multi-kanji vocabulary cards still resolve a kanji transcript through the dictionary', () => {
     const vocab = { type: 'reading', prompt: '仙台', category: 'vocabulary', readings: ['せんだい'] };
     const dict: Dictionary = { '仙台': [{ type: 'word', kana: ['せんだい'] }] };
-    const r = checkAnswer(vocab, makeTransformers(dict), '仙台', { strictKanjiReadings: true });
+    const r = checkAnswer(vocab, makeTransformers(dict), '仙台', { strict: true });
     expectSuccess(r);
     expect(r.answer).toBe('せんだい');
   });
@@ -727,7 +727,7 @@ describe('strict kanji readings', () => {
   test('on: vocabulary with okurigana still resolves through the dictionary', () => {
     const vocab = { type: 'reading', prompt: '上る', category: 'vocabulary', readings: ['のぼる'] };
     const dict: Dictionary = { '上る': [{ type: 'word', kana: ['のぼる'] }] };
-    const r = checkAnswer(vocab, makeTransformers(dict), '上る', { strictKanjiReadings: true });
+    const r = checkAnswer(vocab, makeTransformers(dict), '上る', { strict: true });
     expectSuccess(r);
     expect(r.answer).toBe('のぼる');
   });
@@ -746,35 +746,35 @@ describe('strict kanji readings', () => {
     const homophones = makeTransformers(dict);
 
     test('on: a kanji only readable as the accepted reading answers the card', () => {
-      const r = checkAnswer(onyomiCard, homophones, '城', { strictKanjiReadings: true });
+      const r = checkAnswer(onyomiCard, homophones, '城', { strict: true });
       expectSuccess(r);
       expect(r.answer).toBe('じょう');
     });
 
     test('on: trailing punctuation does not get in the way', () => {
-      expectSuccess(checkAnswer(onyomiCard, homophones, '城。', { strictKanjiReadings: true }));
+      expectSuccess(checkAnswer(onyomiCard, homophones, '城。', { strict: true }));
     });
 
     test('on: a homophone of a wrong reading does not answer the card', () => {
-      const r = checkAnswer(kunyomiCard, homophones, '城', { strictKanjiReadings: true });
+      const r = checkAnswer(kunyomiCard, homophones, '城', { strict: true });
       expectFailure(r);
       expect(r.transcript.reason).toBe('ambiguous-kanji');
     });
 
     test('on: a kanji that is also read as another reading of the prompt stays ambiguous', () => {
-      const r = checkAnswer(onyomiCard, homophones, '㐂', { strictKanjiReadings: true });
+      const r = checkAnswer(onyomiCard, homophones, '㐂', { strict: true });
       expectFailure(r);
       expect(r.transcript.reason).toBe('ambiguous-kanji');
     });
 
     test('on: the prompt kanji itself stays ambiguous', () => {
-      const r = checkAnswer(onyomiCard, homophones, '上', { strictKanjiReadings: true });
+      const r = checkAnswer(onyomiCard, homophones, '上', { strict: true });
       expectFailure(r);
       expect(r.transcript.reason).toBe('ambiguous-kanji');
     });
 
     test('on: a kanji the dictionary does not know stays ambiguous', () => {
-      const r = checkAnswer(onyomiCard, homophones, '丈', { strictKanjiReadings: true });
+      const r = checkAnswer(onyomiCard, homophones, '丈', { strict: true });
       expectFailure(r);
       expect(r.transcript.reason).toBe('ambiguous-kanji');
     });
@@ -783,16 +783,129 @@ describe('strict kanji readings', () => {
     // from the dictionary, so 城 (じょう) still can't pass and 㐃 (うえ) can.
     test('on: one-kanji vocabulary accepts a homophone of its reading', () => {
       const vocab = { type: 'reading', prompt: '上', category: 'vocabulary', readings: ['うえ'] };
-      const r = checkAnswer(vocab, homophones, '㐃', { strictKanjiReadings: true });
+      const r = checkAnswer(vocab, homophones, '㐃', { strict: true });
       expectSuccess(r);
       expect(r.answer).toBe('うえ');
-      expectFailure(checkAnswer(vocab, homophones, '城', { strictKanjiReadings: true }));
+      expectFailure(checkAnswer(vocab, homophones, '城', { strict: true }));
+    });
+  });
+
+  // Chrome often shows the kana live before it settles on the kanji.
+  describe('kana from interim results', () => {
+    test('on: a kana interim the kanji can be read as answers the card', () => {
+      const r = checkAnswer(onyomiCard, transformers, '上', { strict: true, heardInterims: ['じょ', 'じょう'] });
+      expectSuccess(r);
+      expect(r.answer).toBe('じょう');
+    });
+
+    test('on: a kana interim of a wrong reading is a plain miss', () => {
+      const r = checkAnswer(onyomiCard, transformers, '上', { strict: true, heardInterims: ['うえ'] });
+      expectFailure(r);
+      expect(r.transcript.reason).toBe('no-match');
+    });
+
+    test('on: the latest usable interim wins over earlier partial ones', () => {
+      const r = checkAnswer(kunyomiCard, transformers, '上', { strict: true, heardInterims: ['じょう', 'うえ'] });
+      expectSuccess(r);
+      expect(r.answer).toBe('うえ');
+    });
+
+    // Partial kana (じょ) or kana the kanji can't be read as is no evidence.
+    test('on: interims the kanji cannot be read as leave it ambiguous', () => {
+      const r = checkAnswer(onyomiCard, transformers, '上', { strict: true, heardInterims: ['じょ', 'さむい', '上'] });
+      expectFailure(r);
+      expect(r.transcript.reason).toBe('ambiguous-kanji');
+    });
+
+    test('off: interims change nothing', () => {
+      const r = checkAnswer(kunyomiCard, transformers, '上', { heardInterims: ['じょう'] });
+      expectSuccess(r);
+      expect(r.answer).toBe('うえ');
+    });
+  });
+
+  // Saying a word that uses the reading, then の, then the reading.
+  describe('carrier words', () => {
+    const dict: Dictionary = {
+      ...kanjiDict,
+      '屋': [{ type: 'character', readings: [{ value: 'オク' }, { value: 'や' }] }],
+      '屋上': [{ type: 'word', kana: ['おくじょう'] }],
+      '上着': [{ type: 'word', kana: ['うわぎ'] }],
+      '上手': [{ type: 'word', kana: ['じょうず', 'うわて', 'かみて'] }],
+    };
+    const carriers = makeTransformers(dict);
+
+    test('on: a word with the reading at its end proves the reading', () => {
+      const r = checkAnswer(onyomiCard, carriers, '屋上の上', { strict: true });
+      expectSuccess(r);
+      expect(r.answer).toBe('じょう');
+    });
+
+    test('on: a word with the reading at its start proves the reading', () => {
+      const r = checkAnswer(kunyomiCard, carriers, '上着の上', { strict: true });
+      expectFailure(r);
+      // うわ isn't the accepted うえ: a plain miss, not a retry.
+      expect(r.transcript.reason).toBe('no-match');
+    });
+
+    test('on: a carrier proving a wrong reading is a plain miss', () => {
+      const r = checkAnswer(kunyomiCard, carriers, '屋上の上', { strict: true });
+      expectFailure(r);
+      expect(r.transcript.reason).toBe('no-match');
+    });
+
+    test('on: a word with several readings stays ambiguous', () => {
+      const r = checkAnswer(onyomiCard, carriers, '上手の上', { strict: true });
+      expectFailure(r);
+      expect(r.transcript.reason).toBe('ambiguous-kanji');
+    });
+
+    test('on: a kana tail is taken as what was said', () => {
+      expectSuccess(checkAnswer(onyomiCard, carriers, '上手のじょう', { strict: true }));
+      const r = checkAnswer(onyomiCard, carriers, 'じょうずのじょう', { strict: true });
+      expectSuccess(r);
+      expect(r.answer).toBe('じょう');
+      expectFailure(checkAnswer(onyomiCard, carriers, 'うえきのうえ', { strict: true }));
+    });
+
+    // 本棚 is ほんだな: 棚's たな only fits once rendaku voices it.
+    test('on: a reading that changes sound inside the word still fits', () => {
+      const shelf = { type: 'reading', prompt: '棚', category: 'kanji', readings: ['たな'] };
+      const shelfDict: Dictionary = {
+        '棚': [{ type: 'character', readings: [{ value: 'ホウ' }, { value: 'たな' }] }],
+        '本棚': [{ type: 'word', kana: ['ほんだな'] }],
+      };
+      const r = checkAnswer(shelf, makeTransformers(shelfDict), '本棚の棚', { strict: true });
+      expectSuccess(r);
+      expect(r.answer).toBe('たな');
+    });
+
+    // 今日 is also きょう, which no reading of 日 explains: saying きょうのひ
+    // would come back as 今日の日 too, so it proves nothing about にち.
+    test('on: a word with an irregular reading stays ambiguous', () => {
+      const sun = { type: 'reading', prompt: '日', category: 'kanji', readings: ['にち'] };
+      const sunDict: Dictionary = {
+        '日': [{ type: 'character', readings: [{ value: 'ニチ' }, { value: 'ジツ' }, { value: 'ひ' }, { value: 'か' }] }],
+        '今日': [{ type: 'word', kana: ['きょう', 'こんにち'] }],
+        '毎日': [{ type: 'word', kana: ['まいにち'] }],
+      };
+      const sunTransformers = makeTransformers(sunDict);
+      const r = checkAnswer(sun, sunTransformers, '今日の日', { strict: true });
+      expectFailure(r);
+      expect(r.transcript.reason).toBe('ambiguous-kanji');
+      expectSuccess(checkAnswer(sun, sunTransformers, '毎日の日', { strict: true }));
+    });
+
+    test('on: a word without the prompt kanji proves nothing', () => {
+      const r = checkAnswer(onyomiCard, carriers, '屋上の屋', { strict: true });
+      expectFailure(r);
+      expect(r.transcript.reason).toBe('ambiguous-kanji');
     });
   });
 
   test('on: meaning questions on kanji cards are unaffected', () => {
     const meaning = { type: 'meaning', prompt: '上', category: 'kanji', meanings: ['above'] };
-    const r = checkAnswer(meaning, transformers, 'above', { strictKanjiReadings: true });
+    const r = checkAnswer(meaning, transformers, 'above', { strict: true });
     expectSuccess(r);
     expect(r.answer).toBe('above');
   });
@@ -858,5 +971,54 @@ describe('grouped numbers', () => {
     const r = checkAnswer(ctx, transformers, heard);
     expectSuccess(r);
     expect(r.answer).toBe('600000');
+  });
+});
+
+// ── Strict mode: saying more than the answer ─────────────────────────────────
+
+describe('extendsAnswer', () => {
+  const dict: Dictionary = { '大人しい': [{ type: 'word', kana: ['おとなしい'] }] };
+  const transformers = makeTransformers(dict);
+  const reading = { type: 'reading', prompt: '大人', category: 'vocabulary', readings: ['おとな'] };
+  const meaning = { type: 'meaning', prompt: '子', category: 'kanji', meanings: ['child'] };
+
+  test('more kana after the answer extends it', () => {
+    expect(extendsAnswer(reading, transformers, 'おとな', 'おとなしい')).toBe(true);
+    expect(extendsAnswer(reading, transformers, 'おとな', 'おとなし')).toBe(true);
+  });
+
+  test('a kanji transcript that reads as a longer word extends it', () => {
+    expect(extendsAnswer(reading, transformers, 'おとな', '大人しい')).toBe(true);
+  });
+
+  test('the answer itself, or with end punctuation, does not', () => {
+    expect(extendsAnswer(reading, transformers, 'おとな', 'おとな')).toBe(false);
+    expect(extendsAnswer(reading, transformers, 'おとな', 'おとな。')).toBe(false);
+  });
+
+  // A lone short syllable is often only heard once something follows it.
+  test('saying the answer again does not', () => {
+    const ka = { type: 'reading', prompt: '蚊', category: 'vocabulary', readings: ['か'] };
+    expect(extendsAnswer(ka, transformers, 'か', 'かか')).toBe(false);
+    expect(extendsAnswer(ka, transformers, 'か', 'かかか')).toBe(false);
+    expect(extendsAnswer(ka, transformers, 'か', 'かかい')).toBe(true);
+    expect(extendsAnswer(meaning, transformers, 'child', 'child child')).toBe(false);
+  });
+
+  test('a different word does not', () => {
+    expect(extendsAnswer(reading, transformers, 'おとな', 'こども')).toBe(false);
+  });
+
+  test('meanings: a longer word or extra words extend it', () => {
+    expect(extendsAnswer(meaning, transformers, 'child', 'childhood')).toBe(true);
+    expect(extendsAnswer(meaning, transformers, 'child', 'child care')).toBe(true);
+    expect(extendsAnswer(meaning, transformers, 'child', 'Child.')).toBe(false);
+    expect(extendsAnswer(meaning, transformers, 'child', 'the child')).toBe(false);
+  });
+
+  test('particle answers compare by their spoken form', () => {
+    const cloze = { type: 'reading', prompt: '', category: 'grammar', readings: ['は'] };
+    expect(extendsAnswer(cloze, transformers, 'は', 'わたし', { particleSounds: true })).toBe(true);
+    expect(extendsAnswer(cloze, transformers, 'は', 'わ', { particleSounds: true })).toBe(false);
   });
 });

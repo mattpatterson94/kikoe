@@ -108,7 +108,15 @@ export type CheckResult =
 export interface CheckOptions {
   fuzzyMeaning?: boolean;
   corrections?: readonly (Partial<Correction> | null)[];
-  strictKanjiReadings?: boolean;
+  // Strict mode (the strict_kanji_readings setting): a single-kanji reading
+  // only counts with real evidence of which reading was said (see
+  // strictKanjiEvidence). The extra-syllables half of strict mode lives in
+  // app.ts, using extendsAnswer below.
+  strict?: boolean;
+  // Every interim transcript the recognizer showed for this utterance, oldest
+  // first. Chrome often shows the kana (じょう) before settling on the kanji
+  // (上), and in strict mode that kana is evidence of what was said.
+  heardInterims?: readonly string[];
   // Accept a particle answer's pronunciation (わ for は). Only safe where
   // answers are grammar clozes: on WaniKani a lone は is the reading of 歯,
   // 葉 and 刃, where わ is simply wrong.
@@ -302,6 +310,172 @@ function homophoneAnswer(
   return null;
 }
 
+// What strict mode concluded about a kanji transcript on a single-kanji
+// card: the accepted answer it proves, proof that a wrong reading was said,
+// or null when it proves neither (the transcript stays ambiguous).
+type Evidence = { answer: string } | { wrong: true } | null;
+
+function evidenceFor(reading: string, acceptedReadings: string[], particleSounds: boolean): Evidence {
+  const answer = matchingReading(reading, acceptedReadings, particleSounds);
+  return answer ? { answer } : { wrong: true };
+}
+
+// Kana the recognizer showed live before writing the kanji. Only an interim
+// that the final kanji can actually be read as counts, so the kana じょう
+// followed by a final 上手 (the user went on to say じょうず) proves nothing
+// about 上. The latest such interim wins: earlier ones are partial words.
+function interimKanaEvidence(
+  heardInterims: readonly string[],
+  candidates: Candidate[],
+  acceptedReadings: string[],
+  particleSounds: boolean,
+): Evidence {
+  const finalReadings = dictionaryReadings(candidates);
+  if (!finalReadings.length) return null;
+  for (const interim of [...heardInterims].reverse()) {
+    const kana = trimTrailingPunctuation(interim).replaceAll(' ', '');
+    if (!kana || !isKana(kana)) continue;
+    if (!matchingReading(kana, finalReadings)) continue;
+    return evidenceFor(kana, acceptedReadings, particleSounds);
+  }
+  return null;
+}
+
+// Each kana's rendaku forms: か → が, は → ば and ぱ.
+const VOICED: Record<string, string[]> = Object.fromEntries(
+  ['かが', 'きぎ', 'くぐ', 'けげ', 'こご', 'さざ', 'しじ', 'すず', 'せぜ', 'そぞ',
+    'ただ', 'ちぢ', 'つづ', 'てで', 'とど', 'はばぱ', 'ひびぴ', 'ふぶぷ', 'へべぺ', 'ほぼぽ']
+    .map(group => [group[0], [...group.slice(1)]]),
+);
+
+// The ways a kanji's reading can be spelled inside a compound: rendaku
+// voices its first kana unless it starts the word (屋上 keeps じょう, but
+// 本棚's 棚 is だな), and a final く/つ/ち/き can double into っ unless it
+// ends the word (学校 is がっこう).
+function readingInCompound(reading: string, atStart: boolean, atEnd: boolean): string[] {
+  const forms = [reading];
+  if (!atStart) {
+    for (const v of VOICED[reading[0]] ?? []) forms.push(v + reading.slice(1));
+  }
+  if (!atEnd && /[くつちき]$/.test(reading)) {
+    for (const f of [...forms]) forms.push(`${f.slice(0, -1)}っ`);
+  }
+  return forms;
+}
+
+// Strict mode's way to say which reading is meant: a word that uses it, then
+// の, then the reading, as in 屋上の上 or じょうずのじょう. A kana tail is
+// itself what was said. A kanji tail (the prompt again) is resolved through
+// the word: the prompt readings that fit the word's dictionary reading at the
+// prompt's position. That only proves something when they all agree, so a
+// word with several readings (上手: じょうず, うわて, かみて) stays ambiguous.
+const CARRIER_RE = /^(.+?)\s*の\s*(.+)$/u;
+
+function carrierEvidence(
+  raw: string,
+  prompt: string,
+  acceptedReadings: string[],
+  transformers: CandidateGenerator[],
+  particleSounds: boolean,
+): Evidence {
+  const m = CARRIER_RE.exec(raw.replace(/[。、]/g, ''));
+  if (!m || !prompt) return null;
+  const [, word, tail] = m;
+  const promptReadings = [
+    ...dictionaryReadings(generateCandidates(transformers, prompt)),
+    ...acceptedReadings.map(r => toHiragana(r)),
+  ];
+  if (isKana(tail)) {
+    return matchingReading(tail, promptReadings) ? evidenceFor(tail, acceptedReadings, particleSounds) : null;
+  }
+  if (tail !== prompt) return null;
+  const chars = [...word];
+  const index = chars.indexOf(prompt);
+  if (chars.length < 2 || index < 0) return null;
+  const atStart = index === 0;
+  const atEnd = index === chars.length - 1;
+  const wordReadings = generateCandidates(transformers, word)
+    .filter(c => c.type === 'dictionary' && isKana(c.data))
+    .map(c => toHiragana(c.data));
+  if (!wordReadings.length) return null;
+  const fitsReading = (w: string, forms: string[]) => forms.some(f =>
+    atStart ? w.startsWith(f) : atEnd ? w.endsWith(f) : w.slice(1, -1).includes(f));
+  const readings = [...new Set(promptReadings)].filter(Boolean);
+  // Every way the word can be read has to be explained by some reading of
+  // the prompt, or the user may have said one that isn't: 今日 is きょう as
+  // well as こんにち, and きょう says nothing about 日.
+  const fits = new Set<string>();
+  for (const w of wordReadings) {
+    // A reading spelled as-is beats one that needs a sound change to fit:
+    // 屋上 (おくじょう) is じょう, not しょう voiced to じょう.
+    const exact = readings.filter(r => fitsReading(w, [r]));
+    const fitting = exact.length ? exact : readings.filter(r => fitsReading(w, readingInCompound(r, atStart, atEnd)));
+    if (!fitting.length) return null;
+    for (const r of fitting) fits.add(r);
+  }
+  if (!fits.size) return null;
+  const accepted = [...fits].filter(r => matchingReading(r, acceptedReadings, particleSounds));
+  if (accepted.length === fits.size) return evidenceFor(accepted[0], acceptedReadings, particleSounds);
+  if (accepted.length === 0) return { wrong: true };
+  return null;
+}
+
+// Strict mode's evidence for a kanji transcript, strongest first: a different
+// kanji that only the accepted reading could produce, kana shown live before
+// the kanji, or a carrier word (屋上の上).
+function strictKanjiEvidence(
+  raw: string,
+  prompt: string,
+  acceptedReadings: string[],
+  candidates: Candidate[],
+  transformers: CandidateGenerator[],
+  particleSounds: boolean,
+  heardInterims: readonly string[],
+): Evidence {
+  const homophone = homophoneAnswer(raw, prompt, acceptedReadings, candidates, transformers, particleSounds);
+  if (homophone) return { answer: homophone };
+  return carrierEvidence(raw, prompt, acceptedReadings, transformers, particleSounds)
+    ?? (raw === prompt || isSingleKanji(raw)
+      ? interimKanaEvidence(heardInterims, candidates, acceptedReadings, particleSounds)
+      : null);
+}
+
+// Whether `said` is `expected` with more after it. Saying the answer again
+// (かか for か) doesn't count: a lone short syllable often isn't recognized
+// until something follows it, so repeating it is how users get it heard.
+function saidMoreThan(said: string, expected: string): boolean {
+  if (said.length <= expected.length || !said.startsWith(expected)) return false;
+  return said !== expected.repeat(said.length / expected.length);
+}
+
+// Whether a transcript is the accepted answer with more said after it: the
+// matched おとな when the user went on to say おとなしい, or "child" heard as
+// "childhood". Strict mode uses this to stop an early match (an interim, or a
+// lower-ranked alternative) from grading a longer, different answer as right.
+export function extendsAnswer(
+  context: QuestionContext,
+  transformers: CandidateGenerator[],
+  answer: string,
+  transcript: string,
+  { particleSounds = false }: { particleSounds?: boolean } = {},
+): boolean {
+  const raw = trimTrailingPunctuation(transcript);
+  if (!raw || !answer) return false;
+  if (context.type === 'reading') {
+    const spoken = particleSounds ? particlePronunciation(answer) : null;
+    const answerForms = [...kanaForms(answer), ...(spoken ? kanaForms(spoken) : [])];
+    const heard = generateCandidates(transformers, raw.replaceAll(' ', ''))
+      .map(c => c.data)
+      .filter(d => isKana(d));
+    for (const f of kanaForms(raw)) if (isKana(f)) heard.push(f);
+    return heard.some(h => [...kanaForms(h)].some(hf =>
+      answerForms.some(a => saidMoreThan(hf, a))));
+  }
+  const said = normalize(raw).replaceAll(' ', '');
+  const expected = normalize(answer).replaceAll(' ', '');
+  return !!expected && saidMoreThan(said.replace(/[.,!?;:'"-]/g, ''), expected);
+}
+
 // The kana readings the dictionary lists for a transcript, without the
 // fuzzy, split or compound guesses the other transformers add.
 function dictionaryReadings(candidates: Candidate[]): string[] {
@@ -415,7 +589,7 @@ export function checkAnswer(
   // stop, and 麦。 or 大人。 would otherwise miss the dictionary entirely.
   const raw = trimTrailingPunctuation(transcript);
   const { type } = context;
-  const { fuzzyMeaning = false, corrections = [], strictKanjiReadings = false, particleSounds = false } = opts;
+  const { fuzzyMeaning = false, corrections = [], strict = false, particleSounds = false, heardInterims = [] } = opts;
   const customLookup = buildCorrectionLookup(corrections);
   const candidates = generateCandidates(transformers, raw);
 
@@ -435,16 +609,17 @@ export function checkAnswer(
     // same ambiguity. Longer vocabulary is unaffected: the recogniser picking
     // 大人 is itself evidence the user said おとな.
     const singleKanjiPrompt = context.category === 'kanji' || isSingleKanji(context.prompt ?? '');
-    if (strictKanjiReadings && singleKanjiPrompt && containsKanji(raw)) {
-      // A *different* kanji can still be evidence (see homophoneAnswer).
-      const answer = homophoneAnswer(raw, context.prompt ?? '', acceptedReadings, candidates, transformers, particleSounds);
-      if (answer) {
-        return { success: true, answer, transcript: { raw, matched: answer } };
+    if (strict && singleKanjiPrompt && containsKanji(raw)) {
+      // A *different* kanji, a kana interim or a carrier word can still be
+      // evidence (see strictKanjiEvidence).
+      const evidence = strictKanjiEvidence(raw, context.prompt ?? '', acceptedReadings, candidates, transformers, particleSounds, heardInterims);
+      if (evidence && 'answer' in evidence) {
+        return { success: true, answer: evidence.answer, transcript: { raw, matched: evidence.answer } };
       }
       return {
         success: false,
         error: false,
-        transcript: { raw, reason: 'ambiguous-kanji', type: 'reading' },
+        transcript: { raw, reason: evidence ? 'no-match' : 'ambiguous-kanji', type: 'reading' },
       };
     }
 
@@ -489,6 +664,14 @@ export function checkAnswer(
       const answer = isKana(fallback) ? matchingReading(fallback, acceptedReadings, particleSounds) : null;
       if (answer) {
         return { success: true, answer, transcript: { raw } };
+      }
+    }
+    // A carrier said all in kana (じょうずのじょう) never reaches the kanji
+    // branch above, but its kana tail is just as much evidence.
+    if (strict && singleKanjiPrompt) {
+      const evidence = carrierEvidence(raw, context.prompt ?? '', acceptedReadings, transformers, particleSounds);
+      if (evidence && 'answer' in evidence) {
+        return { success: true, answer: evidence.answer, transcript: { raw, matched: evidence.answer } };
       }
     }
     return {

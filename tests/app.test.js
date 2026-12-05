@@ -1851,7 +1851,8 @@ describe('startListener ippatsu mode (one-shot auto-submit on a miss)', () => {
   // in the middle of an utterance looks like — cutting in there would push the
   // rest of the phrase onto the next card.
   test('an unchanged interim during a mid-phrase pause does not submit early', async () => {
-    const native = await loadCard('Reading', {});
+    // Strict mode would call the match off once the phrase grows (below).
+    const native = await loadCard('Reading', { strict_kanji_readings: false });
     vi.useFakeTimers();
     try {
       native.onresult({ resultIndex: 0, results: [interimResult('さむい')] });
@@ -1899,7 +1900,7 @@ describe('startListener ippatsu mode (one-shot auto-submit on a miss)', () => {
   // cancel the pending submit, and the final then missed — or, with ippatsu,
   // marked a correctly answered card wrong.
   test('a match followed by junk interims and a junk final still submits the match', async () => {
-    const native = await loadCard('Reading', { ippatsu_reading: true });
+    const native = await loadCard('Reading', { ippatsu_reading: true, strict_kanji_readings: false });
     vi.useFakeTimers();
     try {
       native.onresult({ resultIndex: 0, results: [interimResult('さむい')] });
@@ -1919,13 +1920,81 @@ describe('startListener ippatsu mode (one-shot auto-submit on a miss)', () => {
   });
 
   test('a match followed by a junk interim submits at the backstop without a final', async () => {
-    const native = await loadCard('Meaning', {});
+    const native = await loadCard('Meaning', { strict_kanji_readings: false });
     vi.useFakeTimers();
     try {
       native.onresult({ resultIndex: 0, results: [interimResult('Cold Hearted')] });
       native.onresult({ resultIndex: 0, results: [interimResult('Cold Hearted the')] });
       vi.advanceTimersByTime(900);
       expect(document.getElementById('user-response').value).toBe('cold hearted');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Strict mode: saying more than the answer (さむいかな) is a different
+  // answer, so the early match is called off and the whole utterance graded.
+  test('strict mode: an interim that grows past the match cancels the early submit', async () => {
+    const native = await loadCard('Reading', { ippatsu_reading: true });
+    vi.useFakeTimers();
+    try {
+      native.onresult({ resultIndex: 0, results: [interimResult('さむい')] });
+      native.onresult({ resultIndex: 0, results: [interimResult('さむいかな')] });
+      vi.advanceTimersByTime(900);
+      expect(document.getElementById('user-response').value).toBe('');
+
+      native.onresult({ resultIndex: 0, results: [finalResult('さむいかな')] });
+      // Graded as a miss (ippatsu marks it wrong) rather than as さむい.
+      expect(document.getElementById('user-response').value).not.toBe('さむい');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('strict mode: a final longer than the matched interim is graded on its own', async () => {
+    const native = await loadCard('Reading', {});
+    vi.useFakeTimers();
+    try {
+      native.onresult({ resultIndex: 0, results: [interimResult('さむい')] });
+      native.onresult({ resultIndex: 0, results: [finalResult('さむいかな')] });
+      expect(document.getElementById('user-response').value).toBe('');
+      vi.advanceTimersByTime(900);
+      expect(document.getElementById('user-response').value).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('strict mode: a lower-ranked alternative cannot pass when the top one is longer', async () => {
+    const native = await loadCard('Reading', {});
+    native.onresult({ resultIndex: 0, results: [finalResult('さむいかな', 'さむい')] });
+    expect(document.getElementById('user-response').value).toBe('');
+  });
+
+  // A lone short answer often isn't recognized until something follows it,
+  // so saying it twice is how it gets heard; that is not "more".
+  test('strict mode: repeating the answer still counts as the answer', async () => {
+    const native = await loadCard('Reading', {});
+    vi.useFakeTimers();
+    try {
+      native.onresult({ resultIndex: 0, results: [interimResult('さむい')] });
+      native.onresult({ resultIndex: 0, results: [interimResult('さむいさむい')] });
+      vi.advanceTimersByTime(900);
+      expect(document.getElementById('user-response').value).toBe('さむい');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('strict mode: trailing words on a meaning cancel the early submit', async () => {
+    const native = await loadCard('Meaning', {});
+    vi.useFakeTimers();
+    try {
+      native.onresult({ resultIndex: 0, results: [interimResult('Cold')] });
+      native.onresult({ resultIndex: 0, results: [interimResult('Cold Hearted')] });
+      native.onresult({ resultIndex: 0, results: [interimResult('Cold Hearted ness')] });
+      vi.advanceTimersByTime(900);
+      expect(document.getElementById('user-response').value).toBe('');
     } finally {
       vi.useRealTimers();
     }
@@ -2187,7 +2256,7 @@ describe('startListener on the native host (iOS app)', () => {
   }
 
   test('a matched interim submits immediately and ends the utterance', async () => {
-    await loadCard('Reading', { ippatsu_reading: true });
+    await loadCard('Reading', { ippatsu_reading: true, strict_kanji_readings: false });
     expect(posted.some(m => m.type === 'start')).toBe(true);
     posted.length = 0;
 
@@ -2202,6 +2271,34 @@ describe('startListener on the native host (iOS app)', () => {
     // A trailing junk final for the same utterance changes nothing.
     speak(['さむいかなあ'], true);
     expect(document.getElementById('user-response').value).toBe('さむい');
+  });
+
+  // Strict mode trades a short wait for the chance to see more syllables.
+  test('strict mode: a matched interim waits the settle floor', async () => {
+    await loadCard('Reading');
+    vi.useFakeTimers();
+    try {
+      speak(['さむい'], false);
+      expect(document.getElementById('user-response').value).toBe('');
+      vi.advanceTimersByTime(400);
+      expect(document.getElementById('user-response').value).toBe('さむい');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('strict mode: more syllables within the settle floor call the match off', async () => {
+    await loadCard('Reading');
+    vi.useFakeTimers();
+    try {
+      speak(['さむい'], false);
+      vi.advanceTimersByTime(200);
+      speak(['さむいかな'], false);
+      vi.advanceTimersByTime(900);
+      expect(document.getElementById('user-response').value).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test('a junk final with no match does not end the utterance early', async () => {

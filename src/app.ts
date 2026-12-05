@@ -1,5 +1,5 @@
 import { isJapanese } from 'wanakana';
-import { checkAnswer, trimTrailingPunctuation } from './flashcards';
+import { checkAnswer, extendsAnswer, trimTrailingPunctuation } from './flashcards';
 import type { CheckResult } from './flashcards';
 import { createRecognition, setLanguage, webSpeechOptions } from './recognition';
 import { answerHints, getNativeSpeechHandler } from './native_recognition';
@@ -391,6 +391,16 @@ async function startListener(dictionary: Dictionary): Promise<void> {
     /** When this text first matched, for the settle floor. */
     matchedAt: number;
   } | null = null;
+  // Set once Kikoe has submitted an accepted answer for the current card, so
+  // later speech doesn't replace that answer in the transcript bubble.
+  let answeredCorrectly = false;
+  // Interim transcripts seen since the last final, oldest first. Strict mode
+  // reads kana out of them when the final comes back as a bare kanji.
+  let heardInterims: string[] = [];
+
+  function strictMode(): boolean {
+    return getSettings().strict_kanji_readings;
+  }
 
   // While the help panel is open the mic is paused: the panel displays the
   // words that trigger actions, so reading it aloud must not fire them.
@@ -447,19 +457,30 @@ async function startListener(dictionary: Dictionary): Promise<void> {
   function checkAlternatives(
     ctx: SiteContext,
     raws: string[],
-    { fuzzyMeaning = FUZZY_MEANING_MATCHING }: { fuzzyMeaning?: boolean } = {},
+    { fuzzyMeaning = FUZZY_MEANING_MATCHING, interims = [] }: { fuzzyMeaning?: boolean; interims?: readonly string[] } = {},
   ): CheckResult | undefined {
     let best: CheckResult | undefined;
     // Read corrections at call time so entries saved in the options page
     // apply on the next utterance via the settings-changed event.
     const corrections = getSettings().customCorrections;
-    for (const raw of raws) {
+    const strict = strictMode();
+    const particleSounds = SITE === 'bunpro';
+    for (const [index, raw] of raws.entries()) {
       const result = checkAnswer(ctx, transformers, raw, {
         fuzzyMeaning,
         corrections,
-        strictKanjiReadings: getSettings().strict_kanji_readings,
-        particleSounds: SITE === 'bunpro',
+        strict,
+        particleSounds,
+        heardInterims: interims,
       });
+      // In strict mode a lower-ranked alternative can't pass for the answer
+      // when the engine's top pick is that answer with more said after it
+      // (top おとなしい, a lower guess おとな).
+      if (result.success && result.answer && strict && index > 0
+          && extendsAnswer(ctx, transformers, result.answer, raws[0], { particleSounds })) {
+        debugLog('strict: skipped an alternative the top transcript extends', { raws, answer: result.answer });
+        continue;
+      }
       if (result.success && result.answer) return result;
       const priority = REASON_PRIORITY[result.transcript.reason ?? ''] ?? 0;
       if (!best || priority > (REASON_PRIORITY[best.transcript.reason ?? ''] ?? 0)) best = result;
@@ -564,7 +585,18 @@ async function startListener(dictionary: Dictionary): Promise<void> {
 
     if (IS_NATIVE_HOST) {
       pendingInterimSubmit = { ctx, raws, resultId, result, matchedAt: Date.now() };
-      submitMatchedInterim();
+      if (!strictMode()) {
+        submitMatchedInterim();
+        return;
+      }
+      // Strict mode holds the match for a moment so more syllables (おとな
+      // becoming おとなしい) can still call it off; see
+      // cancelPendingIfExtended. The answer itself doesn't change while it
+      // waits, so a re-match must not push the deadline out.
+      if (!(pending && unchanged)) {
+        clearTimeout(matchedInterimTimer);
+        matchedInterimTimer = setTimeout(submitMatchedInterim, MATCHED_INTERIM_SETTLE_MS);
+      }
       return;
     }
 
@@ -581,6 +613,24 @@ async function startListener(dictionary: Dictionary): Promise<void> {
     clearTimeout(matchedInterimTimer);
     pendingInterimSubmit = { ctx, raws, resultId, result, matchedAt: Date.now() };
     matchedInterimTimer = setTimeout(submitMatchedInterim, MATCHED_INTERIM_SUBMIT_MS);
+  }
+
+  // Strict mode: whether speech after a matched interim shows the user saying
+  // more than the answer, in which case the early submit must not happen.
+  // The same in-progress result growing past the match is checked directly.
+  // On reading cards, a later result index from the same session is the
+  // tail of the same utterance (Chrome splits a live utterance across
+  // indices and only joins them in the final), so any Japanese there counts.
+  function pendingExtendedBy(raws: string[], resultId: string): boolean {
+    const pending = pendingInterimSubmit;
+    if (!pending || !strictMode()) return false;
+    if (resultId === pending.resultId) {
+      return extendsAnswer(pending.ctx, transformers, pending.result.answer, raws[0], { particleSounds: SITE === 'bunpro' });
+    }
+    const [session, index] = resultId.split(':');
+    const [pendingSession, pendingIndex] = pending.resultId.split(':');
+    return pending.ctx.type === 'reading' && session === pendingSession
+      && Number(index) > Number(pendingIndex) && looksJapanese(raws[0]);
   }
 
   document.addEventListener('kikoe:addCorrection', (e) => {
@@ -655,6 +705,11 @@ async function startListener(dictionary: Dictionary): Promise<void> {
     // reconnecting indicator left over from a prior error.
     restoreIdleIndicator();
     const raw = raws[0];
+    // Keep the live guesses for strict mode's kana evidence; a final closes
+    // the utterance they belong to.
+    if (!final && heardInterims.at(-1) !== raw) heardInterims.push(raw);
+    const interims = final ? heardInterims : [];
+    if (final) heardInterims = [];
 
     // Reveal & Grade cards are command-only: match the state-appropriate
     // table first (reveal while the answer is hidden, good/bad once shown),
@@ -670,6 +725,12 @@ async function startListener(dictionary: Dictionary): Promise<void> {
     // outrank answers, as they do on the final path below.
     if (final && pendingInterimSubmit) {
       if (matchCommand(raws)) {
+        clearMatchedInterimTimer();
+      } else if (resultId === pendingInterimSubmit.resultId
+          && pendingExtendedBy(raws, resultId)) {
+        // Strict mode: the finished utterance is longer than the match, so
+        // grade the whole of it below instead.
+        debugLog('strict: final extends the matched interim; grading the final', { raws });
         clearMatchedInterimTimer();
       } else {
         submitMatchedInterim();
@@ -736,7 +797,12 @@ async function startListener(dictionary: Dictionary): Promise<void> {
         }
       }
       // A non-matching interim after a match is the tail of the utterance (or
-      // noise), not a retraction: leave the pending submit running.
+      // noise), not a retraction: leave the pending submit running. Strict
+      // mode is the exception when that tail makes the answer longer.
+      if (pendingExtendedBy(raws, resultId)) {
+        debugLog('strict: speech continued past the matched interim; waiting for the final', { raws });
+        clearMatchedInterimTimer();
+      }
       return;
     }
 
@@ -775,7 +841,7 @@ async function startListener(dictionary: Dictionary): Promise<void> {
       return;
     }
 
-    const result = checkAlternatives(ctx, raws);
+    const result = checkAlternatives(ctx, raws, { interims });
     if (!result) return;
     debugLog('checkAnswer', { raws, type: ctx.type, readings: ctx.readings, meanings: ctx.meanings, result });
 
@@ -840,6 +906,7 @@ async function startListener(dictionary: Dictionary): Promise<void> {
       submitted = false;
       answeredCorrectly = false;
       pendingRaws = null;
+      heardInterims = [];
       // Speech matched against the card being left behind must not carry into
       // this one: the settle check keys off the in-progress result's identity,
       // which the engine reuses across a card change when the utterance never

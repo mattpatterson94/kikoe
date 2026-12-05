@@ -25,7 +25,9 @@ export interface Settings {
   transcript_position: 'top' | 'bottom';
   show_help_button: boolean;
   keep_screen_awake: boolean;
-  // See checkAnswer in src/flashcards.ts.
+  // Strict mode (the key predates the name): exact answers only, and
+  // single-kanji readings need evidence. See checkAnswer in src/flashcards.ts
+  // and pendingExtendedBy in src/app.ts.
   strict_kanji_readings: boolean;
   // Web Speech recognizer options (Chrome; hidden where unsupported). The
   // native app has its own engine, hint and noise switches and ignores these.

@@ -37,7 +37,7 @@ for (const arg of process.argv.slice(2)) {
 const groups = new Map<string, { top1: number; any: number; n: number; strictAny: number; fails: string[] }>();
 for (const r of rows) {
   const ctx = { type: 'reading', category: 'kanji', readings: [r.reading], prompt: r.prompt, meanings: [] };
-  const ok = (t: string, strict: boolean) => checkAnswer(ctx, transformers, t.replace(/[。、.]/g, ''), { strictKanjiReadings: strict }).success;
+  const ok = (t: string, strict: boolean) => checkAnswer(ctx, transformers, t.replace(/[。、.]/g, ''), { strict: strict }).success;
   const key = r.label + ' ' + r.engine + ' hints=' + r.hints;
   const g = groups.get(key) ?? { top1: 0, any: 0, n: 0, strictAny: 0, fails: [] };
   g.n++;
