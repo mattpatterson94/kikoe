@@ -75,6 +75,9 @@ final class AnalyzerSpeechEngine: SpeechEngine {
     /// been delivered or discarded; anything ending before it is stale.
     private var consumedThrough: Double = 0
     private static let utteranceGap: Duration = .milliseconds(600)
+    /// The wait after an English final while the mic hears nothing more; if it
+    /// does, the rest of utteranceGap follows.
+    private static let quietGap: Duration = .milliseconds(250)
     /// How long after its last sound speech heard before a language switch
     /// still counts as an answer to the new card.
     private static let catchUpAge: Double = 1.0
@@ -402,8 +405,15 @@ final class AnalyzerSpeechEngine: SpeechEngine {
         let hasFinal = primary.hasFinal || helper.hasFinal
         let wait = r.isFinal ? Self.utteranceGap : hasFinal ? Self.volatileTimeout : Self.unfinalizedTimeout
         let gen = generation
+        let feed = active?.feed
+        let heardAt = feed?.fedSeconds ?? 0
+        let hurry = r.isFinal && (locale ?? "").hasPrefix("en")
         flushTask = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+            try? await Task.sleep(for: hurry ? Self.quietGap : wait)
+            // Still talking: give the next words time to arrive.
+            if hurry, !Task.isCancelled, feed?.heardSpeech(since: heardAt) == true {
+                try? await Task.sleep(for: wait)
+            }
             guard !Task.isCancelled, let self, gen == self.generation else { return }
             self.flush()
             // The transcriber still holds that audio as unfinished; cut it,

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- iOS and Mac apps: English wrong answers and voice commands are acted on about a third of a second sooner.
 - iOS and Mac apps: the listening bar says which language it is listening in, and shows when that language is still loading.
 
 ### Fixed
