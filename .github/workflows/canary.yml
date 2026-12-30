@@ -19,7 +19,8 @@ permissions:
 jobs:
   canary:
     name: Adapter selectors on live sites
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64, mac-mini]
+    timeout-minutes: 45
     # Never on forks: the secret wouldn't exist and every run would fail.
     if: github.repository == 'mattpatterson94/kikoe'
     steps:
@@ -44,12 +45,11 @@ jobs:
         if: steps.creds.outputs.configured == 'true'
         with:
           node-version: '22'
-          cache: npm
 
       - run: npm ci
         if: steps.creds.outputs.configured == 'true'
 
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install chromium
         if: steps.creds.outputs.configured == 'true'
 
       - name: Write storage state

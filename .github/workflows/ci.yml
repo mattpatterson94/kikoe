@@ -5,17 +5,22 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+# Runs on the Mac mini, except pull requests from forks. This repository is
+# public, so code from forks stays on GitHub's machines.
 jobs:
   checks:
     name: Tests, lint, types
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "macOS", "ARM64", "mac-mini"]') }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
 
       - run: npm ci
 
@@ -37,14 +42,14 @@ jobs:
   # display, none of which the checks above want to wait for.
   e2e:
     name: End-to-end
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted", "macOS", "ARM64", "mac-mini"]') }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
 
       - run: npm ci
 
@@ -56,10 +61,12 @@ jobs:
           path: data
           key: kikoe-dictionary-${{ hashFiles('build.sh') }}
 
-      - run: npx playwright install --with-deps chromium
+      - name: Install Chromium
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
 
       - run: npm run build
 
-      # Chromium loads extensions only in a headed browser.
+      # Chromium loads extensions only in a headed browser, so Linux needs a
+      # virtual display.
       - name: End-to-end specs
-        run: xvfb-run -a npm run test:e2e
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npm run test:e2e
