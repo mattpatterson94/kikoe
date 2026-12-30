@@ -132,6 +132,9 @@ struct TranscriptView: View {
     @ObservedObject var level: MicLevel
     /// The language picked from the More menu for this card, if any.
     var languageOverride: String?
+    /// The language being listened in, and whether it is still loading.
+    var locale = ""
+    var preparing = false
     /// At the bottom the result sits above the pill; at the top, below it.
     var resultAbove = true
     let onMic: () -> Void
@@ -189,8 +192,10 @@ struct TranscriptView: View {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(indicator.attentionColor)
             } else {
                 Image(systemName: indicator.micOn ? "mic.fill" : "mic.slash.fill")
-                    .foregroundStyle(indicator.micColor)
-                if live {
+                    .foregroundStyle(loading ? .orange : indicator.micColor)
+                if loading {
+                    ProgressView().controlSize(.small)
+                } else if live {
                     LevelMeter(level: CGFloat(level.value)).foregroundStyle(.secondary)
                 }
             }
@@ -200,12 +205,15 @@ struct TranscriptView: View {
     }
 
     private var live: Bool { indicator.state == "listening" }
+    /// Not hearing anything yet, whatever the page thinks.
+    private var loading: Bool { preparing && indicator.micOn && !indicator.needsAttention }
 
     private var statusText: String {
         if indicator.needsAttention { return indicator.message }
+        if loading { return "Getting \(SpeechLanguage.name(locale)) ready…" }
         if live {
-            if let lang = languageOverride { return "Listening in \(SpeechLanguage.name(lang))" }
-            return "Listening"
+            let lang = languageOverride ?? locale
+            return lang.isEmpty ? "Listening" : "Listening in \(SpeechLanguage.name(lang))"
         }
         return indicator.micOn ? indicator.message : "Muted"
     }

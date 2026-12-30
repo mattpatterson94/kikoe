@@ -14,6 +14,7 @@ import Speech
 ///   (asset check, format lookup, model load) used to happen on nearly every
 ///   card, and speech during the rebuild was lost. Now each language keeps a
 ///   warm `Pipeline`; switching card only changes which one the mic feeds.
+///   Speech that begins just before the switch is kept (see `activate`).
 /// - **Finalization.** SpeechTranscriber is a long-form model: left alone it
 ///   runs separate answers together (上会) and finalizes seconds after the
 ///   speech ends. An energy endpointer (`EndpointDetector`) calls
@@ -74,6 +75,15 @@ final class AnalyzerSpeechEngine: SpeechEngine {
     /// been delivered or discarded; anything ending before it is stale.
     private var consumedThrough: Double = 0
     private static let utteranceGap: Duration = .milliseconds(600)
+    /// How long after its last sound speech heard before a language switch
+    /// still counts as an answer to the new card.
+    private static let catchUpAge: Double = 1.0
+    /// For this long after a switch, nothing is delivered until the mic has
+    /// heard speech: an inactive pipeline can still be working through old
+    /// sound, and its "Yeah" for a cough must not answer the new card.
+    private static let settleAfterSwitch: Double = 1.5
+    /// When the active pipeline took over, on its clock.
+    private var activatedAt: Double = 0
     /// SFSpeechErrorDomain's "Maximum number of recognizers reached".
     private static let tooManyRecognizers = 16
     /// Speech that started but never finalized shouldn't hold the utterance forever.
@@ -124,17 +134,20 @@ final class AnalyzerSpeechEngine: SpeechEngine {
         if let active { applyContext(active) }
     }
 
+    /// The page is done with what has been said so far. That goes for every
+    /// language: a later switch must not bring any of it back (see activate).
     func reset() {
-        guard let active else { return }
-        cut(active)
+        dropUtterance()
+        for p in pipelines.values where p.alive { cut(p) }
     }
 
     func stop() {
         running = false
         generation += 1
-        if let active { cut(active) }
+        reset()
         active = nil
         locale = nil
+        onEvent?(.preparing(false))
         route.set([])
         mic.stop()
     }
@@ -161,8 +174,10 @@ final class AnalyzerSpeechEngine: SpeechEngine {
             return
         }
         let gen = generation
+        onEvent?(.preparing(true))
         Task {
             guard let p = await pipeline(for: locale) else {
+                if gen == generation { onEvent?(.preparing(false)) }
                 if gen == generation { onEvent?(.error("language-not-supported")) }
                 return
             }
@@ -174,12 +189,29 @@ final class AnalyzerSpeechEngine: SpeechEngine {
 
     private func activate(_ p: Pipeline) {
         active = p
-        // While inactive this pipeline kept hearing the room, so it may hold
-        // an unfinished segment. Close it (and drop what it heard) before
-        // taking speech: otherwise the next answer extends that segment,
-        // starts before the cutoff, and is thrown away with it.
-        cut(p)
+        activatedAt = p.feed.fedSeconds
         applyContext(p)
+        // People often start answering before the switch has happened. This
+        // pipeline was listening all along, so if speech began since the last
+        // utterance was dealt with, take what it has already made of it.
+        if let onset = p.feed.recentOnset(maxAge: Self.catchUpAge), onset >= p.cutoff {
+            dropUtterance()
+            consumedThrough = onset
+            let held = p.held
+            p.held = []
+            for h in held where p.isAfterCut(h.result) && h.result.end > onset {
+                receive(h.result, into: h.isHelper ? \.helper : \.primary)
+            }
+        } else if p.held.last?.result.isFinal == false {
+            // An unfinished segment is open. Close it (and drop what it
+            // heard) before taking speech, or the next answer extends it.
+            cut(p)
+        } else {
+            // Nothing to close. Don't finalize anyway: doing that just as
+            // speech starts can leave the transcriber with no result at all.
+            consumedThrough = p.feed.fedSeconds
+        }
+        onEvent?(.preparing(false))
         syncRoute()
         prewarmCounterpart(of: p.locale)
     }
@@ -293,8 +325,14 @@ final class AnalyzerSpeechEngine: SpeechEngine {
         Task { [weak self] in
             do {
                 for try await r in Self.results(of: module) {
-                    guard let self, self.active === p else { continue }
-                    if r.start < p.cutoff || r.end <= self.consumedThrough { continue }
+                    guard let self, p.isAfterCut(r) else { continue }
+                    guard self.active === p else {
+                        p.hold(r, isHelper: isHelper)
+                        continue
+                    }
+                    if r.end <= self.consumedThrough { continue }
+                    if p.feed.fedSeconds - self.activatedAt < Self.settleAfterSwitch,
+                       !p.feed.heardSpeech(since: self.consumedThrough) { continue }
                     if isHelper {
                         self.receive(r, into: \.helper)
                     } else {
@@ -321,10 +359,10 @@ final class AnalyzerSpeechEngine: SpeechEngine {
     /// segment in progress, so speech after the cut starts a new result
     /// instead of extending the dropped one.
     private func cut(_ p: Pipeline) {
-        dropUtterance()
         let now = p.feed.fedSeconds
         p.cutoff = now
-        consumedThrough = now
+        p.held = []
+        if p === active { consumedThrough = now }
         p.feed.resetEndpointing()
         Task {
             do { try await p.analyzer.finalize(through: nil) } catch { NSLog("[kikoe] finalize failed: \(error)") }
@@ -346,7 +384,8 @@ final class AnalyzerSpeechEngine: SpeechEngine {
     private func receive(_ r: TranscriberResult, into keyPath: ReferenceWritableKeyPath<AnalyzerSpeechEngine, Segments>) {
         let texts = dedupe([r.text] + r.alternatives).filter { !isPunctuationOnly($0) }
         let separator = (locale ?? "").hasPrefix("ja") ? "" : " "
-        guard self[keyPath: keyPath].add(texts, isFinal: r.isFinal, end: r.end, separator: separator) else { return }
+        guard self[keyPath: keyPath].add(texts, isFinal: r.isFinal, end: r.end, separator: separator,
+                                         emptyTop: isPunctuationOnly(r.text)) else { return }
         if utteranceId == nil { utteranceId = r.start }
         let transcripts = merged
         guard !transcripts.isEmpty else { return }
@@ -382,8 +421,17 @@ final class AnalyzerSpeechEngine: SpeechEngine {
     private func flush() {
         let transcripts = merged
         let id = resultId
-        consumedThrough = max(consumedThrough, primary.end, helper.end)
+        let end = max(primary.end, helper.end)
+        consumedThrough = max(consumedThrough, end)
         dropUtterance()
+        // The page is about to get this utterance, so the other languages'
+        // take on the same audio is spent too.
+        if let active {
+            let age = max(0, active.feed.fedSeconds - end)
+            for p in pipelines.values where p !== active {
+                p.cutoff = max(p.cutoff, p.feed.fedSeconds - age)
+            }
+        }
         guard !transcripts.isEmpty else { return }
         onEvent?(.result(transcripts: transcripts, isFinal: true, resultId: id))
     }
@@ -530,13 +578,15 @@ struct Segments {
 
     /// Returns false when there was nothing to add.
     @discardableResult
-    mutating func add(_ texts: [String], isFinal: Bool, end: Double, separator: String) -> Bool {
+    mutating func add(_ texts: [String], isFinal: Bool, end: Double, separator: String,
+                      emptyTop: Bool = false) -> Bool {
         var texts = texts
         if isFinal {
             // A stray fragment ("to.") where the live text had a real word
             // goes behind it, so the page shows (and ranks first) what the
             // user watched appear. Every alternative is still matched.
-            if Self.isStrayFragment(texts.first), let live = volatile.first, !Self.isStrayFragment(live) {
+            if let live = volatile.first, !Self.isStrayFragment(live),
+               emptyTop || Self.isStrayFragment(texts.first) || Self.isPadded(texts.first, live) {
                 texts = dedupe(volatile + texts)
             } else {
                 texts = dedupe(texts + volatile)
@@ -567,6 +617,19 @@ struct Segments {
         return letters.count <= 2 && letters.allSatisfy { $0.isASCII && $0.isLetter }
     }
 
+    /// Whether `text` is just `live` with stray fragments in front of it
+    /// ("to.. Below"), which a segment that opened on silence can produce.
+    static func isPadded(_ text: String?, _ live: String) -> Bool {
+        guard let text else { return false }
+        func words(_ s: String) -> [String] {
+            s.lowercased().split { " .,!?;:。、！？".contains($0) }.map(String.init)
+        }
+        var rest = words(text)[...]
+        let count = rest.count
+        while let first = rest.first, rest.count > words(live).count, isStrayFragment(first) { rest.removeFirst() }
+        return rest.count < count && Array(rest) == words(live)
+    }
+
     /// Every prefix × segment pairing, best combined rank first, so the
     /// recognizer's own top pick stays first.
     static func join(_ prefixes: [String], _ texts: [String], separator: String) -> [String] {
@@ -591,12 +654,24 @@ final class Pipeline {
     /// Results starting before this (seconds on this analyzer's clock)
     /// belong to an utterance that was cut off.
     var cutoff: Double = 0
+    /// What this pipeline made of the last few seconds while another was
+    /// active.
+    var held: [(result: TranscriberResult, isHelper: Bool)] = []
     private(set) var alive = true
 
     init(locale: String, analyzer: SpeechAnalyzer, feed: AudioFeed) {
         self.locale = locale
         self.analyzer = analyzer
         self.feed = feed
+    }
+
+    /// The transcriber's times come back rounded, so a result starting right
+    /// at the cut can read as a hair before it.
+    func isAfterCut(_ result: TranscriberResult) -> Bool { result.start >= cutoff - 0.01 }
+
+    func hold(_ result: TranscriberResult, isHelper: Bool) {
+        let oldest = feed.fedSeconds - 5
+        held = held.filter { $0.result.end > oldest } + [(result, isHelper)]
     }
 
     /// Returns the teardown, for a caller that needs the recognizer freed.
@@ -626,6 +701,12 @@ final class AudioFeed: @unchecked Sendable {
     private var converter: AVAudioConverter?
     private var fed: Double = 0
     private var endpointer = EndpointDetector()
+    /// Where the latest run of speech began and was last heard, on this
+    /// clock. Unlike the endpointer's counts, these survive a cut.
+    private var onset: Double?
+    private var lastVoiced = 0.0
+    /// A quieter stretch than this is a pause within one run of speech.
+    private static let runGap = 0.3
     /// Called (on the audio thread) with the clock time an utterance ended.
     var onEndpoint: (@Sendable (Double) -> Void)?
 
@@ -638,13 +719,28 @@ final class AudioFeed: @unchecked Sendable {
 
     func resetEndpointing() { lock.withLock { endpointer.reset() } }
 
+    func heardSpeech(since time: Double) -> Bool {
+        lock.withLock { lastVoiced > time }
+    }
+
+    /// When the latest run of speech began, if it was heard in the last
+    /// `maxAge` seconds.
+    func recentOnset(maxAge: Double) -> Double? {
+        lock.withLock { fed - lastVoiced <= maxAge ? onset : nil }
+    }
+
     func ingest(_ buffer: AVAudioPCMBuffer, rms: Float) {
         let endpoint: Double? = lock.withLock {
             guard let converted = convert(buffer) else { return nil }
             fed += Double(converted.frameLength) / format.sampleRate
             input.yield(AnalyzerInput(buffer: converted))
             let seconds = Double(buffer.frameLength) / buffer.format.sampleRate
-            return endpointer.push(rms: rms, seconds: seconds) ? fed : nil
+            let ended = endpointer.push(rms: rms, seconds: seconds)
+            if endpointer.voiced {
+                if onset == nil || fed - seconds - lastVoiced > Self.runGap { onset = fed - seconds }
+                lastVoiced = fed
+            }
+            return ended ? fed : nil
         }
         if let endpoint { onEndpoint?(endpoint) }
     }
@@ -714,6 +810,9 @@ struct EndpointDetector {
     private var speech = 0.0
     private var silence = 0.0
 
+    /// Whether the last buffer pushed was speech.
+    private(set) var voiced = false
+
     /// Forget the utterance in progress; the noise floor carries over.
     mutating func reset() {
         speech = 0
@@ -729,6 +828,7 @@ struct EndpointDetector {
             floorDb += Self.floorRise * Float(seconds)
         }
         let isSpeech = db > max(floorDb + Self.marginDb, Self.minSpeechDb)
+        voiced = isSpeech
         if isSpeech {
             speech += seconds
             silence = 0

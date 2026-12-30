@@ -8,6 +8,9 @@ import Speech
 enum SpeechEvent {
     case result(transcripts: [String], isFinal: Bool, resultId: String)
     case error(String)
+    /// The recognizer for the page's language is still being built, so
+    /// speech isn't being heard yet. Stays in the app; the page isn't told.
+    case preparing(Bool)
 }
 
 enum EngineKind: String, CaseIterable, Identifiable {
@@ -100,11 +103,29 @@ final class MicCapture {
     /// Live input level for the listening bar's meter.
     let level = MicLevel()
 
-    var inputFormat: AVAudioFormat { audioEngine.inputNode.outputFormat(forBus: 0) }
+    #if DEBUG
+    /// KIKOE_FAKE_MIC=1 stands a silent input in for the microphone, so a
+    /// machine without one can still run recognition on injected speech.
+    private let fake: FakeMic? = ProcessInfo.processInfo.environment["KIKOE_FAKE_MIC"] == "1" ? FakeMic() : nil
+    #endif
+
+    var inputFormat: AVAudioFormat {
+        #if DEBUG
+        if fake != nil { return FakeMic.format }
+        #endif
+        return audioEngine.inputNode.outputFormat(forBus: 0)
+    }
 
     func start(consumer: @escaping MicConsumer) throws {
         self.consumer.set(consumer)
         if isRunning { return }
+        #if DEBUG
+        if let fake {
+            fake.start(into: self.consumer, meter: MeterThrottle(level: level))
+            isRunning = true
+            return
+        }
+        #endif
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         // playAndRecord so WaniKani's reading audio still plays while we
@@ -128,6 +149,11 @@ final class MicCapture {
                 .init(enableAdvancedDucking: false, duckingLevel: .min)
         }
         let format = input.outputFormat(forBus: 0)
+        // With no microphone the format is empty, and installTap raises an
+        // exception Swift can't catch.
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw NSError(domain: "kikoe", code: 2, userInfo: [NSLocalizedDescriptionKey: "no microphone"])
+        }
         input.removeTap(onBus: 0)
         let consumer = self.consumer
         let meter = MeterThrottle(level: level)
@@ -152,6 +178,14 @@ final class MicCapture {
     func stop() {
         consumer.set(nil)
         guard isRunning else { return }
+        #if DEBUG
+        if let fake {
+            fake.stop()
+            isRunning = false
+            level.value = 0
+            return
+        }
+        #endif
         audioEngine.inputNode.removeTap(onBus: 0)
         audioEngine.stop()
         #if os(iOS)
@@ -161,6 +195,31 @@ final class MicCapture {
         level.value = 0
     }
 }
+
+#if DEBUG
+/// Silence, delivered in real time the way the mic tap delivers audio.
+private final class FakeMic: @unchecked Sendable {
+    static let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    private var timer: DispatchSourceTimer?
+
+    func start(into consumer: LockedValue<MicConsumer?>, meter: MeterThrottle) {
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
+        timer.schedule(deadline: .now(), repeating: 1024.0 / 48_000)
+        timer.setEventHandler {
+            guard let buffer = TTS.silentBuffer(format: Self.format, frames: 1024) else { return }
+            consumer.get()?(buffer, 0)
+            meter.offer(0)
+        }
+        timer.resume()
+        self.timer = timer
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+    }
+}
+#endif
 
 /// A value shared between the audio thread and the main actor.
 final class LockedValue<Value>: @unchecked Sendable {
@@ -296,12 +355,15 @@ enum TTS {
     }
 
     static func silence(format: AVAudioFormat, seconds: Double) -> [AVAudioPCMBuffer] {
-        let frames = AVAudioFrameCount(format.sampleRate * seconds)
-        guard let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return [] }
+        silentBuffer(format: format, frames: AVAudioFrameCount(format.sampleRate * seconds)).map { [$0] } ?? []
+    }
+
+    nonisolated static func silentBuffer(format: AVAudioFormat, frames: AVAudioFrameCount) -> AVAudioPCMBuffer? {
+        guard let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return nil }
         b.frameLength = frames
         for buf in UnsafeMutableAudioBufferListPointer(b.mutableAudioBufferList) {
             if let data = buf.mData { memset(data, 0, Int(buf.mDataByteSize)) }
         }
-        return [b]
+        return b
     }
 }

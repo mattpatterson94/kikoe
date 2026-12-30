@@ -264,6 +264,8 @@ private struct SessionContent: View {
             bubble: session.transcript,
             level: speech.mic.level,
             languageOverride: speech.languageOverride,
+            locale: speech.currentLocale,
+            preparing: speech.preparing,
             resultAbove: bubbleAtBottom,
             onMic: { session.sendAction("indicatorTapped") },
             onCorrection: { pendingCorrection = $0 })
