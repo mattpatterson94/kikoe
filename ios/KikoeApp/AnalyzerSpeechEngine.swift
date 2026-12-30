@@ -806,7 +806,10 @@ final class AudioFeed: @unchecked Sendable {
 /// mid-phrase) splits the utterance into segments, which the engine joins
 /// back together.
 struct EndpointDetector {
-    static let minSpeech = 0.12
+    /// Low enough for a one-syllable answer: said softly, only a sliver of it
+    /// clears the threshold, and with no endpoint the transcriber often never
+    /// reports it.
+    static let minSpeech = 0.06
     static let endSilence = 0.45
     /// How far above the noise floor counts as speech, and the quietest
     /// level that can count at all.

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - iOS and Mac apps: an answer started just as the card switched between Japanese and English was often lost.
+- iOS and Mac apps: short or softly spoken one-syllable Japanese answers often needed saying twice.
 - iOS and Mac apps: starting to listen with no microphone connected crashed the app.
 
 ## [0.23.0] - 2026-12-05
