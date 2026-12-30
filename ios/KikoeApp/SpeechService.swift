@@ -46,6 +46,8 @@ final class SpeechService: ObservableObject {
         }
     }
     @Published private(set) var listening = false
+    /// Set while the recognizer for the current language is being built.
+    @Published private(set) var preparing = false
     @Published private(set) var lastHeard: [String] = []
     @Published private(set) var currentHints: [String] = []
     @Published private(set) var currentLocale = ""
@@ -210,6 +212,7 @@ final class SpeechService: ObservableObject {
 
     func stop() {
         engine.stop()
+        preparing = false
         listening = false
         updateIdleTimer()
     }
@@ -224,6 +227,7 @@ final class SpeechService: ObservableObject {
     private func swapEngine(to kind: EngineKind, restart: Bool = true) {
         let wasListening = listening && restart
         engine.shutdown()
+        preparing = false
         engine = makeEngine(kind, site: activeSite, mic: mic, dictationAssist: dictationAssist)
         runningKind = kind
         runningSite = activeSite
@@ -245,6 +249,9 @@ final class SpeechService: ObservableObject {
                 return
             }
             payload = ["type": "error", "error": code]
+        case let .preparing(building):
+            if preparing != building { preparing = building }
+            return
         }
         owner?.deliverSpeech(payload)
     }
