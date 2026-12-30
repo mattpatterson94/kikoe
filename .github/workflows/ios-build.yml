@@ -1,0 +1,66 @@
+name: iOS build
+
+# Builds the iOS app for the App Store on the Mac mini. It signs with the App Store Connect key
+# kept on that Mac (~/.appstoreconnect/signing.env), so there's no key in GitHub.
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: Build number, above the highest one uploaded
+        type: string
+        required: true
+      testflight:
+        description: Send to TestFlight
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build
+
+jobs:
+  build:
+    name: iOS build
+    # A separate runner, so a long build never holds up tests. The Mac runs one app build at a
+    # time across every repo, and time spent waiting for that counts towards the timeout.
+    runs-on: [self-hosted, macOS, ARM64, mac-mini-build]
+    timeout-minutes: 180
+    env:
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      TESTFLIGHT: ${{ inputs.testflight }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - run: npm ci
+
+      - name: Load the signing key
+        run: |
+          set -a; source "$HOME/.appstoreconnect/signing.env"; set +a
+          [ -f "$ASC_KEY_PATH" ]
+          for name in ASC_KEY_PATH ASC_KEY_ID ASC_ISSUER_ID; do
+            echo "::add-mask::${!name}"
+            echo "$name=${!name}" >> "$GITHUB_ENV"
+          done
+
+      # Lower priority than tests and the simulator.
+      - name: Build
+        run: |
+          upload=""
+          if [ "$TESTFLIGHT" = true ]; then upload="--upload"; fi
+          nice -n 10 ios/scripts/build.sh "$BUILD_NUMBER" $upload
+
+      - name: Keep the app file
+        if: ${{ !inputs.testflight }}
+        run: |
+          [[ $BUILD_NUMBER =~ ^[0-9]+$ ]]
+          mkdir -p "$HOME/Builds/kikoe"
+          out="$HOME/Builds/kikoe/kikoe-$BUILD_NUMBER.ipa"
+          cp ios/build/export/*.ipa "$out"
+          echo "Built \`$out\`" >> "$GITHUB_STEP_SUMMARY"
