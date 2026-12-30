@@ -27,7 +27,7 @@ describe('Numerals', () => {
   // Bare numeral input is ambiguous (could be an English or Japanese
   // reading), so both word forms are offered as candidates.
   test('REGRESSION: converts comma-grouped number to words', () => {
-    expect(get('10,000')).toStrictEqual(['Ten Thousand', '一万']);
+    expect(get('10,000')).toEqual(expect.arrayContaining(['Ten Thousand', '一万', 'いちまん']));
   });
 
   test('REGRESSION: converts comma-grouped number to kansuji in a Japanese phrase', () => {
@@ -59,5 +59,32 @@ describe('Numerals with a dictionary', () => {
 
   test('does not add dictionary candidates when the kanji form is unknown', () => {
     expect(get('7日')).toStrictEqual(['七日']);
+  });
+});
+
+// ── spoken numbers written back as digits ────────────────────────────────────
+
+describe('Numerals readings for a bare number', () => {
+  // Bug reproduction: saying よんじゅうに on the 四十二 card came back as "42",
+  // and no candidate carried its reading.
+  test('REGRESSION: reads a two-digit number', () => {
+    expect(get('42')).toEqual(expect.arrayContaining(['よんじゅうに', 'しじゅうに']));
+  });
+
+  test.each([
+    ['11', 'じゅういち'],
+    ['20', 'にじゅう'],
+    ['99', 'きゅうじゅうきゅう'],
+    ['300', 'さんびゃく'],
+    ['608', 'ろっぴゃくはち'],
+    ['8,000', 'はっせん'],
+    ['1999', 'せんきゅうひゃくきゅうじゅうきゅう'],
+    ['420000', 'よんじゅうにまん'],
+  ])('reads %s', (raw, reading) => {
+    expect(get(raw)).toContain(reading);
+  });
+
+  test('leaves single digits to the dictionary', () => {
+    expect(get('4')).toStrictEqual(['Four', '四']);
   });
 });
