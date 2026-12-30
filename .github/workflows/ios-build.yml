@@ -59,8 +59,9 @@ jobs:
       - name: Keep the app file
         if: ${{ !inputs.testflight }}
         run: |
-          [[ $BUILD_NUMBER =~ ^[0-9]+$ ]]
+          # Xcode raises the build number when it's already taken, so read the real one.
+          number=$(unzip -p ios/build/export/*.ipa 'Payload/*.app/Info.plist' | plutil -extract CFBundleVersion raw -)
           mkdir -p "$HOME/Builds/kikoe"
-          out="$HOME/Builds/kikoe/kikoe-$BUILD_NUMBER.ipa"
+          out="$HOME/Builds/kikoe/kikoe-$number.ipa"
           cp ios/build/export/*.ipa "$out"
           echo "Built \`$out\`" >> "$GITHUB_STEP_SUMMARY"
